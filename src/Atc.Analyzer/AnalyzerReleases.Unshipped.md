@@ -6,6 +6,7 @@
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 ATC204 | Style | Info | Chained method calls in interpolated strings should be simplified
+ATC231 | Style | Warning | Require a blank line before and after a code block
 
 ### Changed Rules
 

@@ -7,6 +7,8 @@
     <File Path="docs/rules/ATC210.md" />
     <File Path="docs/rules/ATC220.md" />
     <File Path="docs/rules/ATC221.md" />
+    <File Path="docs/rules/ATC230.md" />
+    <File Path="docs/rules/ATC231.md" />
     <File Path="README.md" />
   </Folder>
   <Folder Name="/sample/">
@@ -17,6 +19,7 @@
     <Project Path="sample/Atc.Analyzer.Sample.Atc220/Atc.Analyzer.Sample.Atc220.csproj" />
     <Project Path="sample/Atc.Analyzer.Sample.Atc221/Atc.Analyzer.Sample.Atc221.csproj" />
     <Project Path="sample/Atc.Analyzer.Sample.Atc230/Atc.Analyzer.Sample.Atc230.csproj" />
+    <Project Path="sample/Atc.Analyzer.Sample.Atc231/Atc.Analyzer.Sample.Atc231.csproj" />
     <Project Path="sample/Atc.Analyzer.Sample.Atc301/Atc.Analyzer.Sample.Atc301.csproj" />
   </Folder>
   <Folder Name="/src/">
