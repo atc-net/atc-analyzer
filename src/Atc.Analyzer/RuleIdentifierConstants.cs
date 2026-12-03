@@ -49,6 +49,11 @@ internal static class RuleIdentifierConstants
         /// Require one blank line between consecutive code blocks.
         /// </summary>
         internal const string BlankLineBetweenCodeBlocks = "ATC230";
+
+        /// <summary>
+        /// Require a blank line between a code block and an adjacent statement.
+        /// </summary>
+        internal const string BlankLineAroundCodeBlock = "ATC231";
     }
 
     /// <summary>

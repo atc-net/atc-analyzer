@@ -34,6 +34,7 @@ Once installed, the analyzer will automatically run during compilation and highl
 | [ATC220](docs/rules/ATC220.md) | Style | Use global usings for all namespaces (strict policy) | ⚠️ Warning | ✔️ Yes | ✅ Yes |
 | [ATC221](docs/rules/ATC221.md) | Style | Use global usings for common namespaces (lenient policy) | ⚠️ Warning | ✔️ Yes | ✅ Yes |
 | [ATC230](docs/rules/ATC230.md) | Style | Require exactly one blank line between code blocks | ⚠️ Warning | ✔️ Yes | ✅ Yes |
+| [ATC231](docs/rules/ATC231.md) | Style | Require a blank line before and after a code block | ⚠️ Warning | ✔️ Yes | ✅ Yes |
 | [ATC301](docs/rules/ATC301.md) | Usage | Remove redundant RegexOptions.Compiled flag from [GeneratedRegex] attribute | ⚠️ Warning | ✔️ Yes | ✅ Yes |
 
 ### Severity Levels
