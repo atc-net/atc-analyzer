@@ -183,4 +183,225 @@ public sealed partial class InterpolationMethodChainAnalyzerTests
 
         await AnalyzerVerifier.VerifyAnalyzerAsync(code);
     }
+
+    [Fact]
+    public async Task ReportsDiagnostic_MessageContainsNumberOfChainedMethodCalls()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(object value)
+                                {
+                                    return $"Value: {value.ToString().Trim().ToLower()}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(
+            code,
+            new DiagnosticResult("ATC204", DiagnosticSeverity.Info)
+                .WithSpan(5, 26, 5, 59)
+                .WithArguments(3));
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_PropertyAccessBetweenMethodCallsIsNotCounted()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string text)
+                                {
+                                    return $"Length: {text.Trim().Length.ToString().ToLower()}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(
+            code,
+            new DiagnosticResult("ATC204", DiagnosticSeverity.Info)
+                .WithSpan(5, 27, 5, 66)
+                .WithArguments(3));
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_StaticPropertyFollowedByTwoMethodCalls()
+    {
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                                public string TestMethod()
+                                {
+                                    return $"Time: {DateTime.Now.ToString().Trim()}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(
+            code,
+            new DiagnosticResult("ATC204", DiagnosticSeverity.Info)
+                .WithSpan(7, 25, 7, 55)
+                .WithArguments(2));
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_NullConditionalMethodChain()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string? name)
+                                {
+                                    return $"Hello {name?.Trim().ToLower()}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(
+            code,
+            new DiagnosticResult("ATC204", DiagnosticSeverity.Info)
+                .WithSpan(5, 25, 5, 47)
+                .WithArguments(2));
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_NullConditionalAccessAfterMethodCall()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string name)
+                                {
+                                    return $"Hello {name.Trim()?.ToLower().Replace("a", "b")}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(
+            code,
+            new DiagnosticResult("ATC204", DiagnosticSeverity.Info)
+                .WithSpan(5, 25, 5, 65)
+                .WithArguments(3));
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_ChainedMethodCallsWithAlignment()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string name)
+                                {
+                                    return $"[{[|name.Trim().ToUpper()|],-10}]";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_ChainedMethodCallsInMultiLineRawInterpolatedString()
+    {
+        const string code = """"
+                            public class Sample
+                            {
+                                public string TestMethod(string name)
+                                {
+                                    return $"""
+                                        Name: {[|name.Trim().ToLower()|]}
+                                        Length: {name.Length}
+                                        """;
+                                }
+                            }
+                            """";
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_ChainedMethodCallsInInterpolationInsideLambda()
+    {
+        const string code = """
+                            using System.Collections.Generic;
+                            using System.Linq;
+
+                            public class Sample
+                            {
+                                public List<string> TestMethod(List<string> names)
+                                {
+                                    return names
+                                        .Select(name => $"Hello {[|name.Trim().ToLower()|]}")
+                                        .ToList();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_ChainedMethodCallsInExpressionBodiedMember()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string name) => $"Hello {[|name.Trim().ToLower()|]}";
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_ChainedMethodCallsWithNullForgivingBase()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string? name)
+                                {
+                                    return $"Hello {[|name!.Trim().ToLower()|]}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_ChainedMethodCallsStartingFromElementAccess()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string[] names)
+                                {
+                                    return $"First: {[|names[0].Trim().ToLower()|]}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task ReportsDiagnostic_ChainedMethodCallsStartingFromAwaitedTask()
+    {
+        const string code = """
+                            using System.Threading.Tasks;
+
+                            public class Sample
+                            {
+                                public async Task<string> TestMethod(Task<string> task)
+                                {
+                                    return $"Result: {[|(await task).Trim().ToLower()|]}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
 }

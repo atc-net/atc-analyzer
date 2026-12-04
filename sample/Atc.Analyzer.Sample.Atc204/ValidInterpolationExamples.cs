@@ -33,7 +33,9 @@ public static class ValidInterpolationExamples
     public static void ExtractedToVariable()
     {
         const string name = "  john doe  ";
-        var formattedName = name.Trim().ToUpper();
+        var formattedName = name
+            .Trim()
+            .ToUpper();
         var message = $"Hello {formattedName}!";
         Console.WriteLine(message);
     }

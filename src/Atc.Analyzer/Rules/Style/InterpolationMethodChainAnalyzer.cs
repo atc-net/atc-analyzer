@@ -49,9 +49,16 @@ public sealed class InterpolationMethodChainAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // Find the outermost (root) invocation in each chain
-        var chainRoots = invocations
+        // Find the outermost (root) invocation in each chain.
+        // For null-conditional chains (e.g. "name?.Trim().ToLower()"), the root is the whole conditional access.
+        var invocationRoots = invocations
             .Where(inv => !invocations.Any(other => other != inv && other.DescendantNodes().Contains(inv)))
+            .Select(GetOutermostConditionalAccess)
+            .ToList();
+
+        var chainRoots = invocationRoots
+            .Where(expr => !invocationRoots.Any(other => other != expr && other.Span.Contains(expr.Span)))
+            .Distinct()
             .ToList();
 
         foreach (var chainRoot in chainRoots)
@@ -87,52 +94,35 @@ public sealed class InterpolationMethodChainAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static int CountChainedMethods(InvocationExpressionSyntax invocation)
+    private static ExpressionSyntax GetOutermostConditionalAccess(InvocationExpressionSyntax invocation)
     {
-        var count = 0;
-        var current = invocation.Expression;
-
-        while (current is not null)
+        // "name?.Trim().ToLower()" is a conditional access where ".Trim().ToLower()" is the "when not null" part
+        ExpressionSyntax current = invocation;
+        while (current.Parent is ConditionalAccessExpressionSyntax conditionalAccess &&
+               conditionalAccess.WhenNotNull == current)
         {
-            if (current is MemberAccessExpressionSyntax memberAccess)
-            {
-                // Check if this member access leads to an invocation
-                if (invocation.Expression == current ||
-                    IsPartOfInvocationChain(memberAccess, invocation))
-                {
-                    count++;
-                }
-
-                current = memberAccess.Expression;
-            }
-            else if (current is InvocationExpressionSyntax nestedInvocation)
-            {
-                // Continue traversing through the nested invocation
-                current = nestedInvocation.Expression;
-            }
-            else
-            {
-                break;
-            }
+            current = conditionalAccess;
         }
 
-        return count;
+        return current;
     }
 
-    private static bool IsPartOfInvocationChain(MemberAccessExpressionSyntax memberAccess, InvocationExpressionSyntax rootInvocation)
-    {
-        // Check if this member access is part of an invocation expression in the chain
-        var parent = memberAccess.Parent;
-        while (parent is not null && parent != rootInvocation.Parent)
+    private static int CountChainedMethods(ExpressionSyntax expression)
+        => expression switch
         {
-            if (parent is InvocationExpressionSyntax)
-            {
-                return true;
-            }
+            // A method called on the result of the expression before it, e.g. ".ToLower()" in "value.Trim().ToLower()"
+            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax memberAccess }
+                => 1 + CountChainedMethods(memberAccess.Expression),
 
-            parent = parent.Parent;
-        }
+            // A method called with null-conditional access, e.g. ".Trim()" in "value?.Trim()"
+            InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax } => 1,
 
-        return false;
-    }
+            // Property access is not a method call, e.g. ".Length" in "value.Trim().Length.ToString()"
+            MemberAccessExpressionSyntax memberAccess => CountChainedMethods(memberAccess.Expression),
+
+            ConditionalAccessExpressionSyntax conditionalAccess
+                => CountChainedMethods(conditionalAccess.WhenNotNull) + CountChainedMethods(conditionalAccess.Expression),
+
+            _ => 0,
+        };
 }

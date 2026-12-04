@@ -660,4 +660,410 @@ public sealed partial class MethodChainSeparationAnalyzerTests
 
         await AnalyzerVerifier.VerifyAnalyzerAsync(code);
     }
+
+    [Fact]
+    public async Task NoDiagnostic_StaticMethodOnPredefinedTypeFollowedBySingleMethod()
+    {
+        const string code = """
+                            using System.Collections.Generic;
+
+                            public class Sample
+                            {
+                                public void TestMethod(List<string> items, string text)
+                                {
+                                    var joined = string.Join(",", items).Trim();
+                                    var number = int.Parse(text).ToString();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_StaticMethodOnFullyQualifiedTypeFollowedBySingleMethod()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string folder, string file)
+                                {
+                                    return System.IO.Path.Combine(folder, file).Trim();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_GenericStaticMethodFollowedBySingleMethod()
+    {
+        const string code = """
+                            using System.Collections.Generic;
+                            using System.Linq;
+
+                            public class Sample
+                            {
+                                public List<int> TestMethod()
+                                {
+                                    return Enumerable.Empty<int>().ToList();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_PropertyChainFollowedBySingleMethod()
+    {
+        const string code = """
+                            using System;
+
+                            public class Address
+                            {
+                                public string City { get; set; } = string.Empty;
+                            }
+
+                            public class Person
+                            {
+                                public Address Address { get; set; } = new Address();
+                            }
+
+                            public class Sample
+                            {
+                                public void TestMethod(Person person)
+                                {
+                                    var time = DateTime.Now.ToString();
+                                    var city = person.Address.City.Trim();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_SplitChainWithMultiLineLambdaArguments()
+    {
+        const string code = """
+                            using System.Collections.Generic;
+                            using System.Linq;
+
+                            public class Sample
+                            {
+                                public List<string> TestMethod(List<string> items)
+                                {
+                                    return items
+                                        .Where(x =>
+                                        {
+                                            return x.Length > 0;
+                                        })
+                                        .Select(x => x)
+                                        .ToList();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_SplitChainWithComments()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string str)
+                                {
+                                    return str
+                                        // Remove surrounding whitespace
+                                        .Trim() // trimmed
+                                        .ToLower();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_SplitChainInExpressionBodiedMember()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string str)
+                                    => str
+                                        .Trim()
+                                        .ToLower();
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MethodChainInsideVerbatimAndRawInterpolatedStrings()
+    {
+        const string code = """"
+                            public class Sample
+                            {
+                                public void TestMethod(string name)
+                                {
+                                    var path = $@"C:\Users\{name.Trim().ToLower()}";
+                                    var text = $"""Name: "{name.Trim().ToLower()}" """;
+                                }
+                            }
+                            """";
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MethodChainInsideLambdaInsideInterpolatedString()
+    {
+        // Method chains inside interpolated strings are handled by ATC204
+        const string code = """
+                            using System.Collections.Generic;
+                            using System.Linq;
+
+                            public class Sample
+                            {
+                                public string TestMethod(List<string> items)
+                                {
+                                    return $"Names: {string.Join(", ", items.Select(x => x.Trim().ToLower()))}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_TwoMethodsOnSameLineInSplitChain_WithCustomMinChainLength()
+    {
+        // Only 2 methods are chained, and min_chain_length = 3
+        const string code = """
+                            public class Sample
+                            {
+                                public void TestMethod(string str)
+                                {
+                                    var result = str
+                                        .Trim().ToLower();
+                                }
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<MethodChainSeparationAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            """
+            root = true
+
+            [*]
+            dotnet_diagnostic.ATC203.min_chain_length = 3
+            """));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ThisQualifiedMethodFollowedBySingleMethod()
+    {
+        // "this.GetName()" is treated like "GetName()", which may be followed by a single method on one line
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod()
+                                {
+                                    return this.GetName().Trim();
+                                }
+
+                                private string GetName() => "  Test  ";
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_BaseQualifiedMethodFollowedBySingleMethod()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public override string ToString()
+                                {
+                                    return base.ToString().ToLower();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ThisQualifiedMethodWithArgumentFollowedBySingleMethod()
+    {
+        // Like "Format(value).Trim()", the call with arguments is the base expression
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string value)
+                                {
+                                    return this.Format(value).Trim();
+                                }
+
+                                private string Format(string value) => value;
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ThisQualifiedMethodOnFirstLineAndChainedMethodsOnSeparateLines()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod()
+                                {
+                                    return this.GetName()
+                                        .Trim()
+                                        .ToLower();
+                                }
+
+                                private string GetName() => "  Test  ";
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_StaticMethodOnFirstLineAndChainedMethodsOnSeparateLines()
+    {
+        const string code = """
+                            using System;
+                            using System.Threading.Tasks;
+
+                            public class Sample
+                            {
+                                public Task<int> TestMethod(Func<int> work)
+                                {
+                                    return Task.Run(work)
+                                        .ContinueWith(t => t.Result + 1)
+                                        .ContinueWith(t => t.Result * 2);
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_StaticMethodOnPredefinedTypeOnFirstLineAndChainedMethodsOnSeparateLines()
+    {
+        const string code = """
+                            using System.Collections.Generic;
+
+                            public class Sample
+                            {
+                                public string TestMethod(List<string> items)
+                                {
+                                    return string.Join(",", items)
+                                        .Trim()
+                                        .ToLower();
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_StaticMethodWithArgumentFollowedByTwoMethodsInIfStatementCondition()
+    {
+        // Like "Format(value)", a static method call with arguments is the base expression of the chain,
+        // so only 2 methods are chained, which is allowed in an if-statement condition
+        const string code = """
+                            using System.Collections.Generic;
+
+                            public class Sample
+                            {
+                                public bool TestMethod(List<string> items)
+                                {
+                                    if (string.Join(",", items).Trim().ToLower() == "a,b")
+                                    {
+                                        return true;
+                                    }
+
+                                    return false;
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_FluentAssertions_PropertyOnLineOfFollowingCall()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public void TestMethod()
+                                {
+                                    var actual = "test";
+                                    actual
+                                        .Should()
+                                        .Be("test")
+                                        .And.NotBeNull();
+                                }
+                            }
+
+                            public static class Extensions
+                            {
+                                public static Assertions Should(this string value) => new Assertions();
+                            }
+
+                            public class Assertions
+                            {
+                                public Assertions Be(string expected) => this;
+                                public Assertions And => this;
+                                public Assertions NotBeNull() => this;
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_PropertyBetweenCallsOnLineOfFollowingCall()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string value)
+                                {
+                                    return value
+                                        .Trim()
+                                        .Length.ToString()
+                                        .PadLeft(5);
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
 }
