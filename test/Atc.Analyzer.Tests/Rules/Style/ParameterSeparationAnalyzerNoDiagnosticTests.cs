@@ -849,4 +849,251 @@ public sealed partial class ParameterSeparationAnalyzerTests
 
         await test.RunAsync();
     }
+
+    [Fact]
+    public async Task NoDiagnostic_ParametersWithAttributesOnOwnLines_CorrectlyBroken()
+    {
+        const string code = """
+                            using System.Diagnostics.CodeAnalysis;
+
+                            public class Sample
+                            {
+                                public bool TryGet(
+                                    [NotNullWhen(true)]
+                                    string? key,
+                                    [MaybeNullWhen(false)]
+                                    out string value)
+                                {
+                                    value = key;
+                                    return key is not null;
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ParametersWithComments_CorrectlyBroken()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public void Process(
+                                    int id, // the identifier
+                                    /* the name */ string name,
+                                    // the flag
+                                    bool flag)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ParametersWithPreprocessorDirectives_CorrectlyBroken()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public void Process(
+                                    int id,
+                            #if DEBUG
+                                    string trace,
+                            #endif
+                                    bool flag)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_CommentAfterOpenParen_ParametersCorrectlyBroken()
+    {
+        // A comment on the line of the opening parenthesis is not a parameter on that line
+        const string code = """
+                            public class Sample
+                            {
+                                public void Process( // the values
+                                    int id,
+                                    string name)
+                                {
+                                }
+
+                                public void Update( /* the values */
+                                    int id,
+                                    string name)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_FirstParameterOnOpenParenLine_BelowCustomMinParamCount()
+    {
+        // With min_parameter_count = 3, two parameters are not analyzed by ATC202
+        const string code = """
+                            public class Sample
+                            {
+                                public void M(int a,
+                                    int b)
+                                {
+                                }
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<ParameterSeparationAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            """
+            root = true
+
+            [*]
+            dotnet_diagnostic.ATC202.min_parameter_count = 3
+            """));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_OperatorWithParametersCorrectlyBroken()
+    {
+        const string code = """
+                            public readonly struct Money
+                            {
+                                public static Money operator +(
+                                    Money left,
+                                    Money right)
+                                    => left;
+
+                                public static bool operator ==(
+                                    Money left,
+                                    Money right)
+                                {
+                                    return true;
+                                }
+
+                                public static bool operator !=(
+                                    Money left,
+                                    Money right)
+                                {
+                                    return false;
+                                }
+
+                                public static Money operator -(Money value) => value;
+                            }
+
+                            public interface IAddable<TSelf>
+                                where TSelf : IAddable<TSelf>
+                            {
+                                static abstract TSelf operator +(
+                                    TSelf left,
+                                    TSelf right);
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ConversionOperatorsWithSingleParameter()
+    {
+        // A conversion operator takes exactly one parameter, so it is handled by ATC201
+        const string code = """
+                            public readonly struct Money
+                            {
+                                public static implicit operator decimal(Money value) => 0m;
+
+                                public static explicit operator Money(decimal amount) => default;
+
+                                public static explicit operator int(
+                                    Money value) => 0;
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_PrimaryConstructorsWithMultipleParametersOnOneLine()
+    {
+        // Primary constructors are not supported by ATC202
+        const string code = """
+                            public class Customer(string name, string email);
+
+                            public record Person(string FirstName, string LastName);
+
+                            public struct Point(int x, int y);
+
+                            public record struct Money(decimal Amount, string Currency);
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_LambdaWithExplicitParameterTypes()
+    {
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                                public void TestMethod()
+                                {
+                                    Func<int, int, int> add = (int x, int y) => x + y;
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_MinParameterCountAboveRange_IsClampedTo10()
+    {
+        // The configured 50 is clamped to 10, so 9 parameters on one line are allowed
+        const string code = """
+                            public class Sample
+                            {
+                                public void MyMethod(int a, int b, int c, int d, int e, int f, int g, int h, int i)
+                                {
+                                }
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<ParameterSeparationAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            """
+            root = true
+
+            [*]
+            dotnet_diagnostic.ATC202.min_parameter_count = 50
+            """));
+
+        await test.RunAsync();
+    }
 }

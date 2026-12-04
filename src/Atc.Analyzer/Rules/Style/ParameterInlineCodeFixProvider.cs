@@ -44,167 +44,66 @@ public sealed class ParameterInlineCodeFixProvider : CodeFixProvider
                 is MethodDeclarationSyntax
                 or ConstructorDeclarationSyntax
                 or LocalFunctionStatementSyntax
-                or DelegateDeclarationSyntax)
+                or DelegateDeclarationSyntax
+                or OperatorDeclarationSyntax
+                or ConversionOperatorDeclarationSyntax)
         {
             // Determine which fix to offer based on the diagnostic message
             var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
-            var title = message.IndexOf("should be on a new line", StringComparison.Ordinal) >= 0
+            var moveToNewLine = message.IndexOf("should be on a new line", StringComparison.Ordinal) >= 0;
+
+            var newParameterList = moveToNewLine
+                ? await CreateNewLineLayoutAsync(context.Document, root, parameterList, context.CancellationToken).ConfigureAwait(false)
+                : ParameterListLayout.CreateInlineLayout(parameterList);
+
+            // No fix is offered when comments or directives in the list cannot be kept in the new layout
+            if (newParameterList is null)
+            {
+                return;
+            }
+
+            var title = moveToNewLine
                 ? "Move parameter to new line"
                 : "Move parameter inline";
 
-            RegisterCodeFix(context, declaration, parameterList, title);
+            RegisterCodeFix(context, root, parameterList, newParameterList, title);
         }
     }
 
     private static void RegisterCodeFix(
         CodeFixContext context,
-        SyntaxNode declaration,
+        SyntaxNode root,
         ParameterListSyntax parameterList,
+        ParameterListSyntax newParameterList,
         string title)
     {
         context.RegisterCodeFix(
             CodeAction.Create(
                 title: title,
-                createChangedDocument: c => FormatParameterAsync(context.Document, declaration, parameterList, title, c),
+                createChangedDocument: _ => Task.FromResult(
+                    context.Document.WithSyntaxRoot(root.ReplaceNode(parameterList, newParameterList))),
                 equivalenceKey: nameof(ParameterInlineCodeFixProvider)),
             context.Diagnostics);
     }
 
-    private static async Task<Document> FormatParameterAsync(
-        Document document,
-        SyntaxNode declaration,
-        ParameterListSyntax parameterList,
-        string actionTitle,
-        CancellationToken cancellationToken)
-    {
-        var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
-        if (root is null)
-        {
-            return document;
-        }
-
-        // Get the single parameter
-        if (parameterList.Parameters.Count != 1)
-        {
-            return document;
-        }
-
-        var parameter = parameterList.Parameters[0];
-        ParameterListSyntax newParameterList;
-
-        if (actionTitle.IndexOf("inline", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            // Move parameter to same line as opening paren
-            newParameterList = FormatParameterInline(parameterList, parameter);
-        }
-        else
-        {
-            // Move parameter to new line
-            var indentation = GetIndentation(declaration);
-            newParameterList = await FormatParameterOnNewLineAsync(parameterList, parameter, indentation, document, root, cancellationToken).ConfigureAwait(false);
-        }
-
-        // Replace the parameter list in the declaration
-        var newDeclaration = declaration switch
-        {
-            MethodDeclarationSyntax method => method.WithParameterList(newParameterList),
-            ConstructorDeclarationSyntax constructor => constructor.WithParameterList(newParameterList),
-            LocalFunctionStatementSyntax localFunction => localFunction.WithParameterList(newParameterList),
-            DelegateDeclarationSyntax delegateDecl => delegateDecl.WithParameterList(newParameterList),
-            _ => declaration,
-        };
-
-        var newRoot = root.ReplaceNode(declaration, newDeclaration);
-        return document.WithSyntaxRoot(newRoot);
-    }
-
-    private static ParameterListSyntax FormatParameterInline(
-        ParameterListSyntax parameterList,
-        ParameterSyntax parameter)
-    {
-        // Remove all leading and trailing trivia from parameter
-        var cleanParameter = parameter
-            .WithLeadingTrivia()
-            .WithTrailingTrivia();
-
-        // Update the parameter list with clean tokens and parameter
-        return parameterList
-            .WithOpenParenToken(parameterList.OpenParenToken.WithTrailingTrivia())
-            .WithParameters(SyntaxFactory.SingletonSeparatedList(cleanParameter))
-            .WithCloseParenToken(parameterList.CloseParenToken
-                .WithLeadingTrivia()
-                .WithTrailingTrivia(parameterList.CloseParenToken.TrailingTrivia));
-    }
-
-    private static async Task<ParameterListSyntax> FormatParameterOnNewLineAsync(
-        ParameterListSyntax parameterList,
-        ParameterSyntax parameter,
-        string baseIndentation,
+    private static async Task<ParameterListSyntax?> CreateNewLineLayoutAsync(
         Document document,
         SyntaxNode root,
+        ParameterListSyntax parameterList,
         CancellationToken cancellationToken)
     {
-        // Calculate indentation for the parameter (base + 4 spaces)
-        var parameterIndentation = baseIndentation + "    ";
-
-        // Create line break trivia - detect from document
+        var sourceText = await document.GetTextAsync(cancellationToken).ConfigureAwait(false);
+        var options = document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions(parameterList.SyntaxTree);
         var endOfLine = await GetEndOfLineTriviaFromDocumentAsync(document, root, cancellationToken).ConfigureAwait(false);
 
-        // Format the parameter with proper indentation
-        var formattedParameter = parameter
-            .WithLeadingTrivia(
-                SyntaxFactory.TriviaList(
-                    endOfLine,
-                    SyntaxFactory.Whitespace(parameterIndentation)))
-            .WithTrailingTrivia();
+        // Indent the parameter one level deeper than the line that is broken
+        var lineIndentation = ParameterListLayout.GetLineIndentation(sourceText, parameterList.OpenParenToken.SpanStart);
 
-        // Create the new parameter list
-        return parameterList
-            .WithOpenParenToken(parameterList.OpenParenToken.WithTrailingTrivia())
-            .WithParameters(SyntaxFactory.SingletonSeparatedList(formattedParameter))
-            .WithCloseParenToken(parameterList.CloseParenToken
-                .WithLeadingTrivia()
-                .WithTrailingTrivia(parameterList.CloseParenToken.TrailingTrivia));
-    }
-
-    private static string GetIndentation(SyntaxNode node)
-    {
-        var leadingTrivia = node.GetLeadingTrivia();
-        var lastWhitespace = leadingTrivia
-            .Reverse()
-            .FirstOrDefault(t => t.IsKind(SyntaxKind.WhitespaceTrivia));
-
-        if (lastWhitespace != default)
-        {
-            return lastWhitespace.ToString();
-        }
-
-        // If no whitespace found in leading trivia, calculate from the tree
-        var sourceText = node.SyntaxTree.GetText();
-        var lineSpan = node.GetLocation().GetLineSpan();
-        var startLine = lineSpan.StartLinePosition.Line;
-        var line = sourceText.Lines[startLine];
-        var lineText = line.ToString();
-
-        // Count leading whitespace
-        var whitespaceCount = 0;
-        foreach (var ch in lineText)
-        {
-            if (ch == ' ')
-            {
-                whitespaceCount++;
-            }
-            else if (ch == '\t')
-            {
-                whitespaceCount += Constants.TabSpaces; // Treat tabs as 4 spaces
-            }
-            else
-            {
-                break;
-            }
-        }
-
-        return new string(' ', whitespaceCount);
+        return ParameterListLayout.CreateSeparatedLayout(
+            parameterList,
+            lineIndentation,
+            ParameterListLayout.GetIndentationUnit(lineIndentation, options),
+            endOfLine);
     }
 
     private static async Task<SyntaxTrivia> GetEndOfLineTriviaFromDocumentAsync(
