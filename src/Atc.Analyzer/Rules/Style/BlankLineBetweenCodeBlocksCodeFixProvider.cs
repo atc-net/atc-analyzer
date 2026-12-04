@@ -37,14 +37,16 @@ public sealed class BlankLineBetweenCodeBlocksCodeFixProvider : CodeFixProvider
             return;
         }
 
-        // Get the parent block
-        if (secondStatement.Parent is not BlockSyntax block)
+        // Get the statements of the parent block or switch case section
+        var statements = secondStatement.Parent switch
         {
-            return;
-        }
+            BlockSyntax block => block.Statements,
+            SwitchSectionSyntax switchSection => switchSection.Statements,
+            _ => default,
+        };
 
         // Find the index of this statement - ensure this is not the first statement
-        var index = block.Statements.IndexOf(secondStatement);
+        var index = statements.IndexOf(secondStatement);
         if (index <= 0)
         {
             return;
@@ -68,7 +70,6 @@ public sealed class BlankLineBetweenCodeBlocksCodeFixProvider : CodeFixProvider
             context.Diagnostics);
     }
 
-    [SuppressMessage("Design", "MA0051:Method is too long", Justification = "OK.")]
     private static async Task<Document> FixBlankLinesAsync(
         Document document,
         StatementSyntax secondStatement,
@@ -86,110 +87,66 @@ public sealed class BlankLineBetweenCodeBlocksCodeFixProvider : CodeFixProvider
         // Detect end-of-line style from the document
         var endOfLine = root.SyntaxTree.GetEndOfLineTrivia();
 
-        // Get the leading trivia of the second statement
-        var leadingTrivia = secondStatement.GetLeadingTrivia();
+        var previousToken = secondStatement
+            .GetFirstToken()
+            .GetPreviousToken();
 
-        // Separate comments and preprocessor directives from whitespace
-        var preservedTrivia = new List<SyntaxTrivia>();
-        var hasFoundPreservedTrivia = false;
-
-        foreach (var trivia in leadingTrivia)
+        if (!EndsWithEndOfLine(previousToken.TrailingTrivia))
         {
-            if (trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) ||
-                trivia.IsKind(SyntaxKind.MultiLineCommentTrivia) ||
-                trivia.IsKind(SyntaxKind.IfDirectiveTrivia) ||
-                trivia.IsKind(SyntaxKind.ElseDirectiveTrivia) ||
-                trivia.IsKind(SyntaxKind.ElifDirectiveTrivia) ||
-                trivia.IsKind(SyntaxKind.EndIfDirectiveTrivia) ||
-                trivia.IsKind(SyntaxKind.RegionDirectiveTrivia) ||
-                trivia.IsKind(SyntaxKind.EndRegionDirectiveTrivia))
-            {
-                hasFoundPreservedTrivia = true;
-                preservedTrivia.Add(trivia);
-            }
-            else if (hasFoundPreservedTrivia && trivia.IsKind(SyntaxKind.EndOfLineTrivia))
-            {
-                // Keep the newline after the preserved trivia
-                preservedTrivia.Add(trivia);
-            }
+            // Both code blocks are on the same line: break the line and add the blank line
+            return document.WithSyntaxRoot(
+                SplitLine(root, previousToken, secondStatement, endOfLine));
         }
 
-        // Get the indentation from the second statement
-        var indentation = GetIndentation(secondStatement);
+        // Leave exactly one blank line above the block: after any closing directives (#endif, #endregion, ...),
+        // which belong to the code above, and before the block's own comments and directives.
+        // Comments, directives, inactive code and indentation are kept as written.
+        var newLeadingTrivia = BlankLineAroundCodeBlockAnalyzer.WithSingleBlankLineAbove(
+            secondStatement.GetLeadingTrivia(),
+            endOfLine);
 
-        // Build new trivia with exactly one blank line
-        var newTriviaList = new List<SyntaxTrivia>
-        {
-            endOfLine, // This is the blank line
-        };
+        var newRoot = root.ReplaceNode(
+            secondStatement,
+            secondStatement.WithLeadingTrivia(newLeadingTrivia));
 
-        // Add back any preserved trivia (comments, preprocessor directives) with their proper trivia
-        if (preservedTrivia.Count > 0)
-        {
-            newTriviaList.Add(SyntaxFactory.Whitespace(indentation));
-            newTriviaList.AddRange(preservedTrivia);
-        }
-
-        // Add the indentation for the statement
-        newTriviaList.Add(SyntaxFactory.Whitespace(indentation));
-
-        var newSecondStatement = secondStatement.WithLeadingTrivia(newTriviaList);
-
-        var newRoot = root.ReplaceNode(secondStatement, newSecondStatement);
         return document.WithSyntaxRoot(newRoot);
     }
 
-    private static string GetIndentation(SyntaxNode node)
+    private static bool EndsWithEndOfLine(SyntaxTriviaList trivia)
+        => trivia.Count > 0 &&
+           trivia[trivia.Count - 1].IsKind(SyntaxKind.EndOfLineTrivia);
+
+    private static SyntaxNode SplitLine(
+        SyntaxNode root,
+        SyntaxToken previousToken,
+        StatementSyntax secondStatement,
+        SyntaxTrivia endOfLine)
     {
-        var leadingTrivia = node.GetLeadingTrivia();
-        var whitespace = leadingTrivia
-            .Reverse()
-            .FirstOrDefault(t => t.IsKind(SyntaxKind.WhitespaceTrivia));
-
-        if (whitespace != default)
+        // Drop the whitespace before the line break and indent the second block like the line it came from
+        var trailingTrivia = previousToken.TrailingTrivia;
+        while (trailingTrivia.Count > 0 &&
+               trailingTrivia[trailingTrivia.Count - 1].IsKind(SyntaxKind.WhitespaceTrivia))
         {
-            return whitespace.ToString();
+            trailingTrivia = trailingTrivia.RemoveAt(trailingTrivia.Count - 1);
         }
 
-        // Fallback: calculate from source text
-        var sourceText = node.SyntaxTree?.GetText();
-        if (sourceText is null)
-        {
-            return "    ";
-        }
+        var line = root.SyntaxTree
+            .GetText()
+            .Lines
+            .GetLineFromPosition(secondStatement.SpanStart)
+            .ToString();
 
-        var lineSpan = node
-            .GetLocation()
-            .GetLineSpan();
+        var indentation = line.Substring(0, line.Length - line.TrimStart().Length);
 
-        var startLine = lineSpan.StartLinePosition.Line;
-
-        if (startLine < 0 || startLine >= sourceText.Lines.Count)
-        {
-            return "    ";
-        }
-
-        var line = sourceText.Lines[startLine];
-        var lineText = line.ToString();
-
-        // Count leading whitespace
-        var whitespaceCount = 0;
-        foreach (var ch in lineText)
-        {
-            if (ch == ' ')
-            {
-                whitespaceCount++;
-            }
-            else if (ch == '\t')
-            {
-                whitespaceCount += 4;
-            }
-            else
-            {
-                break;
-            }
-        }
-
-        return new string(' ', whitespaceCount);
+        return root.ReplaceSyntax(
+            nodes: [secondStatement],
+            computeReplacementNode: (_, rewritten) => rewritten.WithLeadingTrivia(
+                SyntaxFactory
+                    .TriviaList(endOfLine, SyntaxFactory.Whitespace(indentation))
+                    .AddRange(rewritten.GetLeadingTrivia())),
+            tokens: [previousToken],
+            computeReplacementToken: (_, rewritten) => rewritten.WithTrailingTrivia(trailingTrivia.Add(endOfLine)),
+            trivia: null,
+            computeReplacementTrivia: null);
     }
 }
