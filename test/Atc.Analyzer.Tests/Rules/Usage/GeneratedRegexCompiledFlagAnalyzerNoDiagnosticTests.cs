@@ -143,4 +143,105 @@ public sealed partial class GeneratedRegexCompiledFlagAnalyzerTests
 
         await AnalyzerVerifier.VerifyAnalyzerAsync(source);
     }
+
+    [Fact]
+    public async Task NoDiagnostic_PartialPropertyWithoutCompiled()
+    {
+        const string source = """
+                              using System.Text.RegularExpressions;
+
+                              public partial class Sample
+                              {
+                                  [GeneratedRegex("\\d+", RegexOptions.IgnoreCase)]
+                                  private static partial Regex NumberRegex { get; }
+                              }
+                              """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(source);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_TimeoutAndCultureWithoutCompiled()
+    {
+        const string source = """
+                              using System.Text.RegularExpressions;
+
+                              public partial class Sample
+                              {
+                                  [GeneratedRegex("\\d+", RegexOptions.IgnoreCase, 1000, "en-US")]
+                                  private static partial Regex NumberRegex();
+
+                                  [GeneratedRegex("\\d+", RegexOptions.IgnoreCase, "en-US")]
+                                  private static partial Regex CultureRegex();
+                              }
+                              """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(source);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_NamedArgumentsInAnyOrderWithoutCompiled()
+    {
+        const string source = """
+                              using System.Text.RegularExpressions;
+
+                              public partial class Sample
+                              {
+                                  [GeneratedRegex(options: RegexOptions.IgnoreCase, pattern: "\\d+")]
+                                  private static partial Regex NumberRegex();
+
+                                  [GeneratedRegex("\\d+", matchTimeoutMilliseconds: 1000, options: RegexOptions.Multiline)]
+                                  private static partial Regex TimeoutRegex();
+                              }
+                              """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(source);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_UsingStaticWithoutCompiled()
+    {
+        const string source = """
+                              using System.Text.RegularExpressions;
+                              using static System.Text.RegularExpressions.RegexOptions;
+
+                              public partial class Sample
+                              {
+                                  [GeneratedRegex("\\d+", IgnoreCase | Multiline)]
+                                  private static partial Regex NumberRegex();
+                              }
+                              """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(source);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_OtherAttributeNamedGeneratedRegex()
+    {
+        const string source = """
+                              using System;
+                              using System.Text.RegularExpressions;
+
+                              namespace Custom
+                              {
+                                  [AttributeUsage(AttributeTargets.Method)]
+                                  public sealed class GeneratedRegexAttribute : Attribute
+                                  {
+                                      public GeneratedRegexAttribute(string pattern, RegexOptions options)
+                                      {
+                                      }
+                                  }
+
+                                  public class Sample
+                                  {
+                                      [GeneratedRegex("\\d+", RegexOptions.Compiled)]
+                                      public void Method()
+                                      {
+                                      }
+                                  }
+                              }
+                              """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(source);
+    }
 }

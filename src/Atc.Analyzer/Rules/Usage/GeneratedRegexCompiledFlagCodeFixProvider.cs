@@ -21,12 +21,9 @@ public sealed class GeneratedRegexCompiledFlagCodeFixProvider : CodeFixProvider
         var diagnostic = context.Diagnostics.First();
         var diagnosticSpan = diagnostic.Location.SourceSpan;
 
-        // Find the attribute node
-        var node = root.FindNode(diagnosticSpan);
-
-        // Find the attribute containing this node
-        var attribute = node.FirstAncestorOrSelf<AttributeSyntax>();
-        if (attribute is null)
+        // The diagnostic is reported on the RegexOptions.Compiled flag itself
+        if (root.FindNode(diagnosticSpan, getInnermostNodeForTie: true) is not ExpressionSyntax compiledFlag ||
+            compiledFlag.FirstAncestorOrSelf<AttributeSyntax>() is null)
         {
             return;
         }
@@ -34,15 +31,14 @@ public sealed class GeneratedRegexCompiledFlagCodeFixProvider : CodeFixProvider
         context.RegisterCodeFix(
             CodeAction.Create(
                 title: "Remove redundant RegexOptions.Compiled flag",
-                createChangedDocument: c => RemoveCompiledFlagAsync(context.Document, attribute, c),
+                createChangedDocument: c => RemoveCompiledFlagAsync(context.Document, compiledFlag, c),
                 equivalenceKey: nameof(GeneratedRegexCompiledFlagCodeFixProvider)),
             context.Diagnostics);
     }
 
-    [SuppressMessage("Design", "MA0051:Method is too long", Justification = "OK.")]
     private static async Task<Document> RemoveCompiledFlagAsync(
         Document document,
-        AttributeSyntax attribute,
+        ExpressionSyntax compiledFlag,
         CancellationToken cancellationToken)
     {
         var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
@@ -51,185 +47,87 @@ public sealed class GeneratedRegexCompiledFlagCodeFixProvider : CodeFixProvider
             return document;
         }
 
-        if (attribute.ArgumentList is null)
+        // Parentheses and casts around the flag alone are removed together with it
+        ExpressionSyntax operand = compiledFlag;
+        while (operand.Parent is ParenthesizedExpressionSyntax or CastExpressionSyntax)
         {
-            return document;
+            operand = (ExpressionSyntax)operand.Parent;
         }
 
-        // Find the options argument
-        AttributeArgumentSyntax? optionsArgument = null;
-        var optionsArgumentIndex = -1;
-
-        // Check for named parameter "options"
-        for (var i = 0; i < attribute.ArgumentList.Arguments.Count; i++)
+        SyntaxNode newRoot;
+        if (operand.Parent is BinaryExpressionSyntax binaryExpression &&
+            binaryExpression.IsKind(SyntaxKind.BitwiseOrExpression))
         {
-            var argument = attribute.ArgumentList.Arguments[i];
-            if (argument.NameEquals?.Name.Identifier.Text == "options")
-            {
-                optionsArgument = argument;
-                optionsArgumentIndex = i;
-                break;
-            }
+            // Combined with other flags: remove the flag and its | operator
+            var (oldNode, newNode) = RemoveOperand(binaryExpression, operand);
+            newRoot = root.ReplaceNode(oldNode, newNode);
         }
-
-        // If not found as named parameter, check for second positional parameter
-        if (optionsArgument is null && attribute.ArgumentList.Arguments.Count >= 2)
+        else if (operand.Parent is AttributeArgumentSyntax optionsArgument &&
+                 optionsArgument.Parent is AttributeArgumentListSyntax argumentList)
         {
-            optionsArgument = attribute.ArgumentList.Arguments[1];
-            optionsArgumentIndex = 1;
-        }
-
-        if (optionsArgument is null)
-        {
-            return document;
-        }
-
-        // Try to remove just the Compiled flag from the expression
-        var newExpression = RemoveCompiledFromExpression(optionsArgument.Expression);
-
-        AttributeSyntax newAttribute;
-
-        if (newExpression is null)
-        {
-            // The Compiled flag was the only option, remove the entire options argument
-            var newArguments = attribute.ArgumentList.Arguments.RemoveAt(optionsArgumentIndex);
-
-            // Clean up separators and whitespace
-            var newArgumentList = attribute.ArgumentList.WithArguments(newArguments);
-
-            // If we removed the last argument and there's trailing trivia, clean it up
-            if (newArguments.Count > 0 && optionsArgumentIndex == attribute.ArgumentList.Arguments.Count - 1)
-            {
-                var lastArgIndex = newArguments.Count - 1;
-                var lastArg = newArguments[lastArgIndex];
-                newArgumentList = newArgumentList.WithArguments(
-                    newArguments.Replace(lastArg, lastArg.WithTrailingTrivia()));
-            }
-
-            newAttribute = attribute.WithArgumentList(newArgumentList);
+            // Compiled is the only flag
+            newRoot = argumentList.Arguments.Count > 2
+                ? root.ReplaceNode(compiledFlag, CreateNoneFlag(compiledFlag))
+                : root.ReplaceNode(argumentList, RemoveArgument(argumentList, optionsArgument));
         }
         else
         {
-            // Replace the options argument with the modified expression
-            var newOptionsArgument = optionsArgument.WithExpression(newExpression);
-            var newArguments = attribute.ArgumentList.Arguments.Replace(optionsArgument, newOptionsArgument);
-            newAttribute = attribute.WithArgumentList(attribute.ArgumentList.WithArguments(newArguments));
+            return document;
         }
 
-        var newRoot = root.ReplaceNode(attribute, newAttribute);
         return document.WithSyntaxRoot(newRoot);
     }
 
-    [SuppressMessage("Design", "MA0051:Method is too long", Justification = "OK.")]
-    private static ExpressionSyntax? RemoveCompiledFromExpression(ExpressionSyntax expression)
+    private static (SyntaxNode OldNode, SyntaxNode NewNode) RemoveOperand(
+        BinaryExpressionSyntax binaryExpression,
+        ExpressionSyntax operand)
     {
-        // If this is just RegexOptions.Compiled by itself, return null to indicate removal
-        if (IsCompiledFlag(expression))
+        // Keep the trivia around the whole expression (e.g. the line break before a leading | operator)
+        var remaining = binaryExpression.Left == operand
+            ? binaryExpression.Right.WithLeadingTrivia(binaryExpression.GetLeadingTrivia())
+            : binaryExpression.Left.WithTrailingTrivia(binaryExpression.GetTrailingTrivia());
+
+        // Parentheses around a single remaining flag are no longer needed
+        if (binaryExpression.Parent is ParenthesizedExpressionSyntax parenthesizedExpression &&
+            remaining is not BinaryExpressionSyntax)
         {
-            return null;
+            return (parenthesizedExpression, remaining.WithTriviaFrom(parenthesizedExpression));
         }
 
-        // If this is a binary expression with OR operator
-        if (expression is BinaryExpressionSyntax binaryExpression && binaryExpression.IsKind(SyntaxKind.BitwiseOrExpression))
-        {
-            var leftIsCompiled = IsCompiledFlag(binaryExpression.Left);
-            var rightIsCompiled = IsCompiledFlag(binaryExpression.Right);
-
-            if (leftIsCompiled)
-            {
-                // Remove left side and the OR operator, return just the right side
-                // Preserve any leading trivia from the binary expression
-                return binaryExpression.Right.WithLeadingTrivia(binaryExpression.GetLeadingTrivia());
-            }
-
-            if (rightIsCompiled)
-            {
-                // Remove right side and the OR operator, return just the left side
-                // Preserve any trailing trivia from the binary expression
-                return binaryExpression.Left.WithTrailingTrivia(binaryExpression.GetTrailingTrivia());
-            }
-
-            // Check if Compiled is nested deeper in the left or right side
-            var newLeft = RemoveCompiledFromExpression(binaryExpression.Left);
-            if (newLeft is not null && newLeft != binaryExpression.Left)
-            {
-                return binaryExpression.WithLeft(newLeft);
-            }
-
-            var newRight = RemoveCompiledFromExpression(binaryExpression.Right);
-            if (newRight is not null && newRight != binaryExpression.Right)
-            {
-                return binaryExpression.WithRight(newRight);
-            }
-
-            // If the left side was removed (null), return just the right
-            if (newLeft is null)
-            {
-                return binaryExpression.Right.WithLeadingTrivia(binaryExpression.GetLeadingTrivia());
-            }
-
-            // If the right side was removed (null), return just the left
-            if (newRight is null)
-            {
-                return binaryExpression.Left.WithTrailingTrivia(binaryExpression.GetTrailingTrivia());
-            }
-        }
-
-        // If this is a parenthesized expression
-        if (expression is ParenthesizedExpressionSyntax parenthesizedExpression)
-        {
-            var newInner = RemoveCompiledFromExpression(parenthesizedExpression.Expression);
-            if (newInner is null)
-            {
-                return null;
-            }
-
-            if (newInner != parenthesizedExpression.Expression)
-            {
-                // If the inner expression changed, update it
-                // If the inner is no longer a binary expression, we might want to remove the parentheses
-                if (newInner is not BinaryExpressionSyntax)
-                {
-                    return newInner.WithTriviaFrom(parenthesizedExpression);
-                }
-
-                return parenthesizedExpression.WithExpression(newInner);
-            }
-        }
-
-        // If this is a cast expression
-        if (expression is CastExpressionSyntax castExpression)
-        {
-            var newInner = RemoveCompiledFromExpression(castExpression.Expression);
-            if (newInner is null)
-            {
-                return null;
-            }
-
-            if (newInner != castExpression.Expression)
-            {
-                return castExpression.WithExpression(newInner);
-            }
-        }
-
-        return expression;
+        return (binaryExpression, remaining);
     }
 
-    private static bool IsCompiledFlag(ExpressionSyntax expression)
+    private static ExpressionSyntax CreateNoneFlag(ExpressionSyntax compiledFlag)
     {
-        // Strip parentheses
-        while (expression is ParenthesizedExpressionSyntax parenthesized)
+        // Keep the way RegexOptions is written (RegexOptions.X, fully qualified, alias or using static)
+        if (compiledFlag is MemberAccessExpressionSyntax memberAccess)
         {
-            expression = parenthesized.Expression;
+            return memberAccess.WithName(
+                SyntaxFactory
+                    .IdentifierName("None")
+                    .WithTriviaFrom(memberAccess.Name));
         }
 
-        // Check if this is RegexOptions.Compiled
-        if (expression is MemberAccessExpressionSyntax memberAccess)
+        return SyntaxFactory
+            .IdentifierName("None")
+            .WithTriviaFrom(compiledFlag);
+    }
+
+    private static AttributeArgumentListSyntax RemoveArgument(
+        AttributeArgumentListSyntax argumentList,
+        AttributeArgumentSyntax optionsArgument)
+    {
+        // Only the pattern is left, so the options argument can be removed
+        var newArguments = argumentList.Arguments.Remove(optionsArgument);
+
+        // If we removed the last argument and there's trailing trivia, clean it up
+        if (newArguments.Count > 0 &&
+            argumentList.Arguments.IndexOf(optionsArgument) == argumentList.Arguments.Count - 1)
         {
-            return memberAccess.Name.Identifier.Text == "Compiled"
-                   && memberAccess.Expression is IdentifierNameSyntax { Identifier.Text: "RegexOptions" };
+            var lastArg = newArguments[newArguments.Count - 1];
+            newArguments = newArguments.Replace(lastArg, lastArg.WithTrailingTrivia());
         }
 
-        return false;
+        return argumentList.WithArguments(newArguments);
     }
 }

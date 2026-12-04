@@ -59,12 +59,13 @@ public sealed class BlankLineAroundCodeBlockCodeFixProvider : CodeFixProvider
             return document;
         }
 
-        // The previous statement's trailing trivia already ends the line, so prepending one
-        // end-of-line produces exactly one blank line and keeps comments and directives intact.
+        // The previous statement's trailing trivia (or a closing directive such as #endif, which
+        // belongs to the code above) already ends the line, so inserting one end-of-line there
+        // produces exactly one blank line and keeps comments and directives intact.
         var newStatement = statement.WithLeadingTrivia(
-            statement
-                .GetLeadingTrivia()
-                .Insert(0, root.SyntaxTree.GetEndOfLineTrivia()));
+            BlankLineAroundCodeBlockAnalyzer.WithSingleBlankLineAbove(
+                statement.GetLeadingTrivia(),
+                root.SyntaxTree.GetEndOfLineTrivia()));
 
         return document.WithSyntaxRoot(root.ReplaceNode(statement, newStatement));
     }
