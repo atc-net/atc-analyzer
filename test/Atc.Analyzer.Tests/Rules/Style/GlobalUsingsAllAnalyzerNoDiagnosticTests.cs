@@ -163,4 +163,223 @@ public sealed partial class GlobalUsingsAllAnalyzerTests
 
         await AnalyzerVerifier.VerifyAnalyzerAsync(code);
     }
+
+    [Fact]
+    public async Task NoDiagnostic_GlobalQualifiedSystemNamespace_DefaultExcludesCommon()
+    {
+        // 'global::System.Text' is a System namespace, so it is left to ATC221
+        const string code = """
+                            using global::System.Text;
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_CommonNamespaceInsideNamespaceDeclaration_DefaultExcludesCommon()
+    {
+        const string code = """
+                            namespace MyCompany.Sample
+                            {
+                                using System.Collections.Generic;
+
+                                public class Sample
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_StaticUsingThirdParty()
+    {
+        const string code = """
+                            using static Xunit.Assert;
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_GenericAndTupleUsingAliases()
+    {
+        const string code = """
+                            using StringList = System.Collections.Generic.List<string>;
+                            using Lookup = MyCompany.Collections.Lookup<int, string>;
+                            using Point = (int X, int Y);
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_UsingInDisabledPreprocessorBranch()
+    {
+        const string code = """
+                            #if NEVER_DEFINED
+                            using Xunit;
+                            #endif
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_GlobalUsingsFileInSubfolderWithDifferentCase()
+    {
+        const string code = """
+                            using Xunit;
+                            """;
+
+        var test = new CSharpAnalyzerTest<GlobalUsingsAllAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.Sources.Add(("/0/Properties/globalusings.cs", code));
+
+        await test.RunAsync();
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("TRUE")]
+    [InlineData("no")]
+    [InlineData("0")]
+    [InlineData("invalid")]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_SystemNamespace_ExcludeCommonNotFalse(string value)
+    {
+        // Any value other than 'false' keeps the default (exclude common namespaces)
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<GlobalUsingsAllAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            $"""
+             root = true
+
+             [*]
+             dotnet_diagnostic.ATC220.exclude_common_namespaces = {value}
+             """));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_CustomCommonPrefix_ExcludedBecauseAtc221HandlesIt()
+    {
+        // ATC220 reads ATC221's namespace_prefixes, so a custom common prefix is left to ATC221
+        const string code = """
+                            using MyCompany.Utilities;
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<GlobalUsingsAllAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            """
+            root = true
+
+            [*]
+            dotnet_diagnostic.ATC221.namespace_prefixes = System,MyCompany
+            """));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_UsingInsideActiveConditionalBlock()
+    {
+        const string code = """
+                            #if !NEVER_DEFINED
+                            using Xunit;
+                            #endif
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    private const string RelativeUsingSource = """
+                                               namespace Atc.Tools
+                                               {
+                                                   using Helpers;
+
+                                                   public class Sample
+                                                   {
+                                                   }
+                                               }
+                                               """;
+
+    private const string HelpersSource = """
+                                         namespace Atc.Tools.Helpers
+                                         {
+                                             public class Helper
+                                             {
+                                             }
+                                         }
+                                         """;
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_RelativeUsingInsideNamespaceResolvesToCommonNamespace()
+    {
+        // 'using Helpers;' inside 'namespace Atc.Tools' imports Atc.Tools.Helpers, which ATC221 owns
+        var test = new CSharpAnalyzerTest<GlobalUsingsAllAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.Sources.Add(RelativeUsingSource.NormalizeLineEndings());
+        test.TestState.Sources.Add(HelpersSource.NormalizeLineEndings());
+
+        await test.RunAsync();
+    }
 }

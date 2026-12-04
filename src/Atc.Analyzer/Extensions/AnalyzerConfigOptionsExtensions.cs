@@ -16,6 +16,7 @@ public static class AnalyzerConfigOptionsExtensions
     private const int MaxMinCount = 10;
 
     private static readonly string[] DefaultNamespacePrefixes = ["System", "Microsoft", "Atc"];
+    private static readonly char[] NamespacePrefixSeparators = [',', ';'];
 
     /// <param name="options">The analyzer config options.</param>
     extension(AnalyzerConfigOptions? options)
@@ -158,13 +159,15 @@ public static class AnalyzerConfigOptionsExtensions
         /// <param name="ruleId">The rule identifier (e.g., "ATC221").</param>
         /// <returns>
         /// The configured namespace prefixes as an array, or ["System", "Microsoft", "Atc"] if not configured.
-        /// Values should be semicolon-separated in the config.
+        /// Values should be comma-separated in the config.
         /// </returns>
         /// <remarks>
         /// Configure in .editorconfig using:
         /// <code>
-        /// dotnet_diagnostic.ATC221.namespace_prefixes = System;Microsoft;Atc;MyCompany
+        /// dotnet_diagnostic.ATC221.namespace_prefixes = System,Microsoft,Atc,MyCompany
         /// </code>
+        /// A semicolon is also accepted as separator, but .editorconfig treats ';' (and '#') as the start
+        /// of a comment, so only the first prefix of a semicolon-separated value reaches the analyzer.
         /// </remarks>
         public string[] GetNamespacePrefixes(string ruleId)
         {
@@ -180,7 +183,7 @@ public static class AnalyzerConfigOptionsExtensions
             }
 
             var prefixes = value
-                .Split(';')
+                .Split(NamespacePrefixSeparators)
                 .Select(p => p.Trim())
                 .Where(p => !string.IsNullOrEmpty(p))
                 .ToArray();
