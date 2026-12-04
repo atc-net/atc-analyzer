@@ -272,17 +272,18 @@ public override FixAllProvider GetFixAllProvider()
 - When batch fixes need cleanup that can't be done at the individual fix level
 - When you need to remove leading/trailing blank lines after removing multiple items
 - When multiple fixes interact and need coordinated post-processing
-- Example: `GlobalUsingsFixAllProvider` removes blank lines after batch-removing using directives
 
-**Example: GlobalUsings Code Fixes**
+**When not to use the batch fixer at all**
 
-The `GlobalUsingsFixAllProvider` demonstrates the pattern:
-1. Wraps the standard `BatchFixer` to apply all individual fixes
-2. Post-processes all modified documents to remove leading blank lines
-3. Only cleans up documents where all using directives were removed
-4. Handles both compilation unit and first member leading trivia
+`WellKnownFixAllProviders.BatchFixer` computes each single fix independently and merges their text changes. It silently drops:
+- Edits that overlap, e.g. several fixes that each add a line to the same shared file
+- Documents added by a fix, e.g. a file the fix creates
 
-See `src/Atc.Analyzer/Rules/Style/GlobalUsingsFixAllProvider.cs` for the complete implementation.
+It also cannot see the other fixes, so fixes that generate names can produce duplicates, and fixes on nested nodes can be formatted against the old outer node.
+
+In those cases write a `FixAllProvider` that applies the fixes itself:
+- `GlobalUsingsFixAllProvider` moves all using directives in one pass and updates or creates GlobalUsings.cs once per project. It shares `GlobalUsingsCodeFixEngine` with the single fix, so both give identical results.
+- The ATC203 and ATC204 code fixes apply their fixes one at a time in Fix All, so nested chains and generated variable names see the earlier fixes.
 
 ### Testing Pattern
 
@@ -413,7 +414,7 @@ The project has been migrated to .NET 10:
 - Main analyzer targets netstandard2.0 (compatible with all modern .NET versions)
 - Test project targets net10.0
 - Tests use `ReferenceAssemblies.Net.Net90` in test configuration (Net100 not yet available)
-- All 323 tests passing on .NET 10
+- All tests pass on .NET 10
 
 ### Global Usings
 
@@ -466,8 +467,12 @@ Both analyzers:
 - Exclude static usings (`using static System.Console`)
 - Exclude using aliases (`using Constants = Domain.Constants`)
 - Exclude generated code files
-- Share the same code fix pattern (move to GlobalUsings.cs with alphabetical ordering by namespace group)
-- Use the same namespace grouping: System → Atc → Microsoft → Others
+- Exclude usings inside `#if` ... `#endif` (moving them would make them unconditional)
+- Share the same code fix (`GlobalUsingsCodeFixEngine`): move to GlobalUsings.cs, creating it if needed.
+  The fix never makes a using conditional: with `#if` blocks among the global usings it inserts outside them without reordering,
+  and `CanMoveAsync` withholds the fix when there is no such place or the namespace is only imported inside an `#if`
+- Use the same ordering in GlobalUsings.cs: System namespaces first, then all others alphabetically; static usings and aliases stay after the plain global usings
+- Match namespace prefixes by whole segments (`System` matches `System` and `System.*`, not `SystemX`); `namespace_prefixes` is comma-separated, because `.editorconfig` treats `;` as a comment
 
 ### Code Analysis Configuration
 
