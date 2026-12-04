@@ -49,7 +49,11 @@ public sealed class ExpressionBodyAnalyzer : DiagnosticAnalyzer
         // Check if existing expression body is formatted correctly
         if (methodDeclaration.ExpressionBody is not null)
         {
-            AnalyzeExpressionBodyFormatting(context, methodDeclaration, methodDeclaration.Identifier);
+            AnalyzeExpressionBodyFormatting(
+                context,
+                methodDeclaration.ExpressionBody,
+                methodDeclaration.Identifier,
+                checkLineLength: true);
         }
     }
 
@@ -65,7 +69,11 @@ public sealed class ExpressionBodyAnalyzer : DiagnosticAnalyzer
         // Check if existing expression body is formatted correctly
         if (propertyDeclaration.ExpressionBody is not null)
         {
-            AnalyzeExpressionBodyFormatting(context, propertyDeclaration, propertyDeclaration.Identifier);
+            AnalyzeExpressionBodyFormatting(
+                context,
+                propertyDeclaration.ExpressionBody,
+                propertyDeclaration.Identifier,
+                checkLineLength: true);
         }
     }
 
@@ -84,10 +92,18 @@ public sealed class ExpressionBodyAnalyzer : DiagnosticAnalyzer
             AnalyzeBlockBody(context, accessorDeclaration.Body, accessorDeclaration.Keyword);
         }
 
-        // Check if existing expression body is formatted correctly
+        // Check if existing expression body is formatted correctly.
+        // Note: Line length check is intentionally skipped for property accessors.
+        // Property accessors are constrained by the property structure, and forcing
+        // a newline for the arrow in accessors may reduce readability.
+        // Only check for multi-line complex expressions.
         if (accessorDeclaration.ExpressionBody is not null)
         {
-            AnalyzeAccessorExpressionBodyFormatting(context, accessorDeclaration);
+            AnalyzeExpressionBodyFormatting(
+                context,
+                accessorDeclaration.ExpressionBody,
+                accessorDeclaration.Keyword,
+                checkLineLength: false);
         }
     }
 
@@ -98,6 +114,14 @@ public sealed class ExpressionBodyAnalyzer : DiagnosticAnalyzer
     {
         // Check if body has exactly one statement that is a return statement
         if (body.Statements.Count != 1)
+        {
+            return;
+        }
+
+        // Skip bodies with preprocessor directives (#if, #pragma, #region, ...).
+        // Only the active branch is parsed as a statement, so converting the body
+        // would silently drop the code in the inactive branches and the directives.
+        if (body.ContainsDirectives)
         {
             return;
         }
@@ -124,37 +148,59 @@ public sealed class ExpressionBodyAnalyzer : DiagnosticAnalyzer
 
     private static void AnalyzeExpressionBodyFormatting(
         SyntaxNodeAnalysisContext context,
-        SyntaxNode declarationNode,
-        SyntaxToken identifier)
+        ArrowExpressionClauseSyntax arrowExpression,
+        SyntaxToken identifier,
+        bool checkLineLength)
     {
-        var sourceText = declarationNode.SyntaxTree.GetText(context.CancellationToken);
-
-        // Get the configured max line length from .editorconfig
-        var options = context.Options.AnalyzerConfigOptionsProvider.GetOptions(context.Node.SyntaxTree);
-        var maxLineLength = options.GetMaxLineLength(RuleIdentifierConstants.Style.ExpressionBody);
-
-        // Get the ArrowExpressionClause
-        ArrowExpressionClauseSyntax? arrowExpression = declarationNode switch
-        {
-            MethodDeclarationSyntax method => method.ExpressionBody,
-            PropertyDeclarationSyntax property => property.ExpressionBody,
-            _ => null,
-        };
-
-        if (arrowExpression is null)
-        {
-            return;
-        }
+        var sourceText = arrowExpression.SyntaxTree.GetText(context.CancellationToken);
 
         var arrowToken = arrowExpression.ArrowToken;
         var expression = arrowExpression.Expression;
 
         var lineInfo = GetLineInfo(sourceText, arrowToken, identifier, expression);
+
+        // The arrow is already on its own line when no other token precedes it on that line.
+        // Compare with the token before the arrow (and not the identifier), so declarations with
+        // a wrapped parameter list or a constraint clause are checked the same way.
+        var previousToken = arrowToken.GetPreviousToken();
+        var previousTokenLineNumber = sourceText.Lines.GetLineFromPosition(previousToken.Span.End).LineNumber;
+        if (lineInfo.ArrowLineNumber != previousTokenLineNumber)
+        {
+            return;
+        }
+
+        if (checkLineLength)
+        {
+            // Get the configured max line length from .editorconfig
+            var options = context.Options.AnalyzerConfigOptionsProvider.GetOptions(context.Node.SyntaxTree);
+            var maxLineLength = options.GetMaxLineLength(RuleIdentifierConstants.Style.ExpressionBody);
+
+            if (lineInfo.DeclarationLineLength > maxLineLength)
+            {
+                var diagnostic = Diagnostic.Create(
+                    Rule,
+                    arrowToken.GetLocation(),
+                    $"Expression body exceeds {maxLineLength} characters, move '=>' to a new line");
+
+                context.ReportDiagnostic(diagnostic);
+                return;
+            }
+        }
+
+        // A complex expression spans multiple lines when it starts on a later line than the arrow,
+        // or when it starts on the arrow line and continues on the following lines.
+        var expressionEndLineNumber = sourceText.Lines.GetLineFromPosition(expression.Span.End).LineNumber;
         var hasComplexExpression = expression is ConditionalExpressionSyntax;
 
-        if (lineInfo.ArrowLineNumber == lineInfo.IdentifierLineNumber)
+        if (hasComplexExpression &&
+            expressionEndLineNumber > lineInfo.ArrowLineNumber)
         {
-            CheckSameLineFormatting(context, arrowToken, lineInfo, hasComplexExpression, maxLineLength);
+            var diagnostic = Diagnostic.Create(
+                Rule,
+                arrowToken.GetLocation(),
+                "For multi-line expressions, move '=>' to a new line");
+
+            context.ReportDiagnostic(diagnostic);
         }
     }
 
@@ -173,76 +219,5 @@ public sealed class ExpressionBodyAnalyzer : DiagnosticAnalyzer
             identifierLine.LineNumber,
             expressionLine.LineNumber,
             arrowLine.ToString().TrimEnd().Length);
-    }
-
-    private static void CheckSameLineFormatting(
-        SyntaxNodeAnalysisContext context,
-        SyntaxToken arrowToken,
-        LineInfo lineInfo,
-        bool hasComplexExpression,
-        int maxLineLength)
-    {
-        if (lineInfo.DeclarationLineLength > maxLineLength)
-        {
-            var diagnostic = Diagnostic.Create(
-                Rule,
-                arrowToken.GetLocation(),
-                $"Expression body exceeds {maxLineLength} characters, move '=>' to a new line");
-
-            context.ReportDiagnostic(diagnostic);
-            return;
-        }
-
-        if (lineInfo.ExpressionLineNumber > lineInfo.ArrowLineNumber && hasComplexExpression)
-        {
-            var diagnostic = Diagnostic.Create(
-                Rule,
-                arrowToken.GetLocation(),
-                "For multi-line expressions, move '=>' to a new line");
-
-            context.ReportDiagnostic(diagnostic);
-        }
-    }
-
-    private static void AnalyzeAccessorExpressionBodyFormatting(
-        SyntaxNodeAnalysisContext context,
-        AccessorDeclarationSyntax accessorDeclaration)
-    {
-        if (accessorDeclaration.ExpressionBody is null)
-        {
-            return;
-        }
-
-        var sourceText = accessorDeclaration.SyntaxTree.GetText(context.CancellationToken);
-        var arrowToken = accessorDeclaration.ExpressionBody.ArrowToken;
-        var expression = accessorDeclaration.ExpressionBody.Expression;
-
-        // Get lines
-        var arrowLine = sourceText.Lines.GetLineFromPosition(arrowToken.SpanStart);
-        var arrowLineNumber = arrowLine.LineNumber;
-
-        var keywordLine = sourceText.Lines.GetLineFromPosition(accessorDeclaration.Keyword.SpanStart);
-        var keywordLineNumber = keywordLine.LineNumber;
-
-        var expressionLine = sourceText.Lines.GetLineFromPosition(expression.SpanStart);
-        var expressionLineNumber = expressionLine.LineNumber;
-
-        var hasComplexExpression = expression is ConditionalExpressionSyntax;
-
-        // Note: Line length check is intentionally skipped for property accessors.
-        // Property accessors are constrained by the property structure, and forcing
-        // a newline for the arrow in accessors may reduce readability.
-        // Only check for multi-line complex expressions.
-        if (arrowLineNumber == keywordLineNumber &&
-            expressionLineNumber > arrowLineNumber &&
-            hasComplexExpression)
-        {
-            var diagnostic = Diagnostic.Create(
-                Rule,
-                arrowToken.GetLocation(),
-                "For multi-line expressions, move '=>' to a new line");
-
-            context.ReportDiagnostic(diagnostic);
-        }
     }
 }

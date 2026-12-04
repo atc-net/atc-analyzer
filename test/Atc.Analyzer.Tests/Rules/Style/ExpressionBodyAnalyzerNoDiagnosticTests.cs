@@ -460,4 +460,381 @@ public sealed partial class ExpressionBodyAnalyzerTests
 
         await AnalyzerVerifier.VerifyAnalyzerAsync(code);
     }
+
+    [Fact]
+    public async Task NoDiagnostic_BlockBodyWithConditionalCompilationDirectives()
+    {
+        // Only the active branch is parsed as a statement; converting would drop the inactive branch
+        const string code = """
+                            public class Sample
+                            {
+                                public static string GetMode()
+                                {
+                            #if DEBUG
+                                    return "Debug";
+                            #else
+                                    return "Release";
+                            #endif
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_BlockBodyWithPragmaDirectives()
+    {
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                                [Obsolete("Use something else")]
+                                public static string GetOld() => "old";
+
+                                public static string GetData()
+                                {
+                            #pragma warning disable CS0618
+                                    return GetOld();
+                            #pragma warning restore CS0618
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_IteratorMethodWithSingleYieldReturn()
+    {
+        const string code = """
+                            using System.Collections.Generic;
+
+                            public class Sample
+                            {
+                                public static IEnumerable<int> GetValues()
+                                {
+                                    yield return 42;
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_VoidMethodWithSingleExpressionStatement()
+    {
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                                public static void Print()
+                                {
+                                    Console.WriteLine("Hello");
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MembersWithoutBody()
+    {
+        const string code = """
+                            using System.Runtime.InteropServices;
+
+                            public interface ISample
+                            {
+                                string GetData();
+
+                                string Name { get; }
+                            }
+
+                            public abstract partial class SampleBase
+                            {
+                                public abstract string GetData();
+
+                                [DllImport("kernel32.dll")]
+                                public static extern int GetTickCount();
+
+                                partial void OnCreated();
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ConstructorAndFinalizerWithBlockBody()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                private readonly string name;
+
+                                public Sample(string name)
+                                {
+                                    this.name = name;
+                                }
+
+                                ~Sample()
+                                {
+                                    System.Console.WriteLine(name);
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_InitAccessorAndEventAccessorsWithBlockBody()
+    {
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                                private string name = string.Empty;
+                                private EventHandler? changed;
+
+                                public string Name
+                                {
+                                    get => name;
+                                    init { name = value; }
+                                }
+
+                                public event EventHandler Changed
+                                {
+                                    add { changed += value; }
+                                    remove { changed -= value; }
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ExpressionBodyExactlyAtMaxLineLength()
+    {
+        // The line with the arrow is exactly 80 characters
+        const string code = """
+                            public class Sample
+                            {
+                                public static string GetData() => "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ShortExpressionBodyAfterWrappedParameters()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public static int Calculate(
+                                    int x,
+                                    int y) => x + y;
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_LongExpressionBodyWithArrowOnNewLineAfterWrappedParameters()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public static string GetData(
+                                    int x,
+                                    int y)
+                                    => "Sample Dataaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_SingleLineTernaryOnArrowLine()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public static int GetValue(bool condition) => condition ? 1 : 0;
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MultiLineTernaryWithArrowOnNewLineAfterConstraintClause()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public static T Pick<T>(bool condition, T first, T second)
+                                    where T : class
+                                    => condition
+                                        ? first
+                                        : second;
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_AccessorWithMultiLineTernary_ArrowOnNewLine()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                private bool flag;
+
+                                public int Value
+                                {
+                                    get
+                                        => flag
+                                            ? 1
+                                            : 0;
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_InterfaceDefaultMethodWithExpressionBody()
+    {
+        const string code = """
+                            public interface ISample
+                            {
+                                string GetData() => "Sample Data";
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_GeneratedFileName()
+    {
+        // Files named *.g.cs are treated as generated code
+        const string code = """
+                            public class Sample
+                            {
+                                public static string GetData()
+                                {
+                                    return "Sample Data";
+                                }
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<ExpressionBodyAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.Sources.Add(("Sample.g.cs", code));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_AutoGeneratedTagHeader()
+    {
+        const string code = """
+                            // <auto-generated/>
+                            public class GeneratedClass
+                            {
+                                public static string GetData()
+                                {
+                                    return "Sample Data";
+                                }
+
+                                public static string GetLongData() => "Sample Dataaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_InvalidMaxLineLength_FallsBackToDefault()
+    {
+        // A non-numeric value falls back to the default of 80; this line is exactly 80 characters
+        const string code = """
+                            public class Sample
+                            {
+                                public static string GetData() => "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+                            }
+                            """;
+
+        await VerifyWithMaxLineLengthAsync(code, "abc");
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_MaxLineLengthBelowRange_ClampedTo40()
+    {
+        // A value below 40 is clamped to 40; this line is exactly 40 characters
+        const string code = """
+                            public class Sample
+                            {
+                                public static int A() => 1111111111;
+                            }
+                            """;
+
+        await VerifyWithMaxLineLengthAsync(code, "10");
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_MaxLineLengthAboveRange_ClampedTo500()
+    {
+        // A value above 500 is clamped to 500; this line is exactly 500 characters
+        var code = "public class Sample\n{\n    public static string GetData() => \"" + new string('a', 459) + "\";\n}";
+
+        await VerifyWithMaxLineLengthAsync(code, "1000");
+    }
+
+    private static async Task VerifyWithMaxLineLengthAsync(
+        string code,
+        string maxLineLength,
+        params DiagnosticResult[] expected)
+    {
+        var test = new CSharpAnalyzerTest<ExpressionBodyAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            $"""
+             root = true
+
+             [*]
+             dotnet_diagnostic.ATC210.max_line_length = {maxLineLength}
+             """));
+
+        test.ExpectedDiagnostics.AddRange(expected);
+        await test.RunAsync();
+    }
 }
