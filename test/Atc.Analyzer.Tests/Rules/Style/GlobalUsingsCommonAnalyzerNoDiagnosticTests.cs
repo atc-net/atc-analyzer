@@ -189,9 +189,189 @@ public sealed partial class GlobalUsingsCommonAnalyzerTests
             root = true
 
             [*]
-            dotnet_diagnostic.ATC221.namespace_prefixes = MyCompany;OtherCompany
+            dotnet_diagnostic.ATC221.namespace_prefixes = MyCompany,OtherCompany
             """));
 
         await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_NamespaceOnlyStartingWithPrefixText()
+    {
+        // Prefixes match whole namespace segments: 'System' does not match 'SystemX' or 'Systemic'
+        const string code = """
+                            using SystemX.Tools;
+                            using Systemic;
+                            using Atcetera.Core;
+                            using MicrosoftFoo.Bar;
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_GenericAndTupleUsingAliases()
+    {
+        const string code = """
+                            using StringList = System.Collections.Generic.List<string>;
+                            using Lookup = System.Collections.Generic.Dictionary<int, string>;
+                            using Point = (int X, int Y);
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_GlobalQualifiedStaticUsing()
+    {
+        const string code = """
+                            using static global::System.Math;
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_UsingInDisabledPreprocessorBranch()
+    {
+        const string code = """
+                            #if NEVER_DEFINED
+                            using System.Diagnostics;
+                            #endif
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_GeneratedCodeRecord()
+    {
+        const string code = """
+                            using System;
+                            using System.CodeDom.Compiler;
+
+                            [GeneratedCode("MyGen", "1.0.1")]
+                            public record GeneratedSample(string Name);
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_GlobalUsingsFileInSubfolderWithDifferentCase()
+    {
+        const string code = """
+                            using System;
+                            """;
+
+        var test = new CSharpAnalyzerTest<GlobalUsingsCommonAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.Sources.Add(("/0/Properties/globalusings.cs", code));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_CustomPrefixMatchesWholeSegmentOnly()
+    {
+        const string code = """
+                            using MyCompanyExtras.Tools;
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<GlobalUsingsCommonAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            """
+            root = true
+
+            [*]
+            dotnet_diagnostic.ATC221.namespace_prefixes = MyCompany
+            """));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_UsingInsideActiveConditionalBlock()
+    {
+        const string code = """
+                            #if !NEVER_DEFINED
+                            using System.Diagnostics;
+                            #endif
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_UsingInsideActiveElseBranch()
+    {
+        const string code = """
+                            #if NEVER_DEFINED
+                            using System.Diagnostics;
+                            #else
+                            using System.Text;
+                            #endif
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_UsingInsideNestedConditionalBlock()
+    {
+        const string code = """
+                            #if !NEVER_DEFINED
+                            #if !ALSO_NEVER_DEFINED
+                            #endif
+                            using System.Diagnostics;
+                            #endif
+
+                            public class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
     }
 }

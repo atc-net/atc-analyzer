@@ -54,8 +54,7 @@ public sealed class GlobalUsingsCommonAnalyzer : DiagnosticAnalyzer
         var usingDirective = (UsingDirectiveSyntax)context.Node;
 
         // Skip if this is GlobalUsings.cs
-        var fileName = Path.GetFileName(context.Node.SyntaxTree.FilePath);
-        if (fileName.Equals("GlobalUsings.cs", StringComparison.OrdinalIgnoreCase))
+        if (GlobalUsingsHelper.IsGlobalUsingsFile(context.Node.SyntaxTree.FilePath))
         {
             return;
         }
@@ -67,14 +66,23 @@ public sealed class GlobalUsingsCommonAnalyzer : DiagnosticAnalyzer
         }
 
         // Skip if this is a static using or alias
-        if (usingDirective.StaticKeyword.IsKind(SyntaxKind.StaticKeyword) ||
-            usingDirective.Alias is not null)
+        if (!GlobalUsingsHelper.IsNamespaceImport(usingDirective))
         {
             return;
         }
 
-        // Get the namespace name
-        var namespaceName = usingDirective.Name?.ToString();
+        // Skip usings inside #if ... #endif: moving them to GlobalUsings.cs would make them unconditional
+        if (GlobalUsingsHelper.IsInsideConditionalDirective(usingDirective, context.CancellationToken))
+        {
+            return;
+        }
+
+        // Get the fully qualified namespace name (without a 'global::' qualifier),
+        // resolved the same way as the code fix for relative usings inside a namespace
+        var namespaceName = GlobalUsingsHelper.GetQualifiedNamespaceName(
+            usingDirective,
+            context.SemanticModel,
+            context.CancellationToken);
         if (string.IsNullOrEmpty(namespaceName))
         {
             return;
@@ -97,8 +105,5 @@ public sealed class GlobalUsingsCommonAnalyzer : DiagnosticAnalyzer
     }
 
     private static bool ShouldBeGlobalUsing(string namespaceName, string[] prefixes)
-    {
-        return prefixes.Any(prefix =>
-            namespaceName.StartsWith(prefix, StringComparison.Ordinal));
-    }
+        => GlobalUsingsHelper.MatchesAnyNamespacePrefix(namespaceName, prefixes);
 }

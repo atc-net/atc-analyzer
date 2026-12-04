@@ -1,10 +1,14 @@
-// ReSharper disable InvertIf
 namespace Atc.Analyzer.Rules.Style;
 
 /// <summary>
-/// Custom FixAllProvider for GlobalUsings code fixes that ensures proper cleanup
-/// of blank lines after batch fixes.
+/// Fix All provider for the GlobalUsings code fixes (ATC220 and ATC221).
 /// </summary>
+/// <remarks>
+/// The well-known batch fixer merges the text changes of each single fix, which does not work here:
+/// every fix edits the same GlobalUsings.cs (so overlapping edits are dropped) and may create it
+/// (added documents are dropped). This provider moves all using directives in one pass instead,
+/// and updates or creates GlobalUsings.cs once per project.
+/// </remarks>
 public sealed class GlobalUsingsFixAllProvider : FixAllProvider
 {
     public static readonly GlobalUsingsFixAllProvider Instance = new();
@@ -15,156 +19,44 @@ public sealed class GlobalUsingsFixAllProvider : FixAllProvider
 
     public override async Task<CodeAction?> GetFixAsync(FixAllContext fixAllContext)
     {
-        // Use the batch fixer as the base implementation
-        var batchFixer = WellKnownFixAllProviders.BatchFixer;
-        var batchFix = await batchFixer
-            .GetFixAsync(fixAllContext)
-            .ConfigureAwait(false);
+        if (fixAllContext is null)
+        {
+            throw new ArgumentNullException(nameof(fixAllContext));
+        }
 
-        if (batchFix is null)
+        var locations = new List<(DocumentId DocumentId, TextSpan Span)>();
+        foreach (var document in GetDocumentsInScope(fixAllContext))
+        {
+            var diagnostics = await fixAllContext
+                .GetDocumentDiagnosticsAsync(document)
+                .ConfigureAwait(false);
+
+            locations.AddRange(diagnostics
+                .Where(d => d.Location.IsInSource)
+                .Select(d => (document.Id, d.Location.SourceSpan)));
+        }
+
+        if (locations.Count == 0)
         {
             return null;
         }
 
-        // Wrap the batch fix with our cleanup logic
         return CodeAction.Create(
-            title: batchFix.Title,
-            createChangedSolution: async ct =>
-            {
-                // Apply the batch fix
-                var solution = await batchFix
-                    .GetOperationsAsync(ct)
-                    .ConfigureAwait(false);
-                var operations = solution.ToList();
-
-                // Get the modified solution from the operations
-                Solution? modifiedSolution = null;
-                foreach (var operation in operations)
-                {
-                    if (operation is ApplyChangesOperation applyChanges)
-                    {
-                        modifiedSolution = applyChanges.ChangedSolution;
-                        break;
-                    }
-                }
-
-                if (modifiedSolution is null)
-                {
-                    return fixAllContext.Solution;
-                }
-
-                // Clean up blank lines in all modified documents
-                var cleanedSolution = await CleanupModifiedDocumentsAsync(
-                    fixAllContext.Solution,
-                    modifiedSolution,
-                    fixAllContext.CancellationToken).ConfigureAwait(false);
-
-                return cleanedSolution;
-            },
-            equivalenceKey: batchFix.EquivalenceKey);
+            title: GlobalUsingsCodeFixEngine.Title,
+            createChangedSolution: ct => GlobalUsingsCodeFixEngine.MoveToGlobalUsingsAsync(
+                fixAllContext.Solution,
+                locations,
+                ct),
+            equivalenceKey: fixAllContext.CodeActionEquivalenceKey);
     }
 
-    private static async Task<Solution> CleanupModifiedDocumentsAsync(
-        Solution originalSolution,
-        Solution modifiedSolution,
-        CancellationToken cancellationToken)
-    {
-        var currentSolution = modifiedSolution;
-
-        // Find all documents that were modified
-        var modifiedDocumentIds = modifiedSolution.GetChanges(originalSolution)
-            .GetProjectChanges()
-            .SelectMany(pc => pc.GetChangedDocuments())
-            .ToList();
-
-        foreach (var documentId in modifiedDocumentIds)
+    private static IEnumerable<Document> GetDocumentsInScope(FixAllContext fixAllContext)
+        => fixAllContext.Scope switch
         {
-            var document = currentSolution.GetDocument(documentId);
-            if (document is null)
-            {
-                continue;
-            }
-
-            var root = await document
-                .GetSyntaxRootAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            if (root is not CompilationUnitSyntax compilationUnit)
-            {
-                continue;
-            }
-
-            // Only clean up documents with no using directives left
-            if (compilationUnit.Usings.Any())
-            {
-                continue;
-            }
-
-            var cleanedRoot = CleanupLeadingBlankLines(compilationUnit);
-            if (cleanedRoot != compilationUnit)
-            {
-                currentSolution = document.WithSyntaxRoot(cleanedRoot).Project.Solution;
-            }
-        }
-
-        return currentSolution;
-    }
-
-    private static CompilationUnitSyntax CleanupLeadingBlankLines(CompilationUnitSyntax compilationUnit)
-    {
-        var needsCleanup = false;
-        var result = compilationUnit;
-
-        // Clean up compilation unit leading trivia
-        var compLeadingTrivia = compilationUnit.GetLeadingTrivia();
-        if (compLeadingTrivia.Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia) ||
-                                       t.IsKind(SyntaxKind.WhitespaceTrivia)))
-        {
-            var cleanedCompTrivia = compLeadingTrivia
-                .Where(t => !t.IsKind(SyntaxKind.EndOfLineTrivia) &&
-                            !t.IsKind(SyntaxKind.WhitespaceTrivia))
-                .ToList();
-            result = result.WithLeadingTrivia(cleanedCompTrivia);
-            needsCleanup = true;
-        }
-
-        // Clean up first member leading trivia
-        if (result.Members.Any())
-        {
-            var firstMember = result.Members.First();
-            var leadingTrivia = firstMember.GetLeadingTrivia();
-
-            // Check if there are leading blank lines
-            var hasLeadingBlankTrivia = false;
-            foreach (var trivia in leadingTrivia)
-            {
-                if (trivia.IsKind(SyntaxKind.EndOfLineTrivia) ||
-                    trivia.IsKind(SyntaxKind.WhitespaceTrivia))
-                {
-                    hasLeadingBlankTrivia = true;
-                    break;
-                }
-
-                if (!trivia.IsKind(SyntaxKind.EndOfLineTrivia) &&
-                    !trivia.IsKind(SyntaxKind.WhitespaceTrivia))
-                {
-                    break;
-                }
-            }
-
-            if (hasLeadingBlankTrivia)
-            {
-                var cleanedTrivia = leadingTrivia
-                    .SkipWhile(t => t.IsKind(SyntaxKind.EndOfLineTrivia) ||
-                                    t.IsKind(SyntaxKind.WhitespaceTrivia))
-                    .ToList();
-
-                var newFirstMember = firstMember.WithLeadingTrivia(cleanedTrivia);
-                result = result.ReplaceNode(result.Members.First(), newFirstMember);
-                needsCleanup = true;
-            }
-        }
-
-        return needsCleanup ? result : compilationUnit;
-    }
+            FixAllScope.Project => fixAllContext.Project.Documents,
+            FixAllScope.Solution => fixAllContext.Solution.Projects.SelectMany(p => p.Documents),
+            _ => fixAllContext.Document is null
+                ? []
+                : [fixAllContext.Document],
+        };
 }
