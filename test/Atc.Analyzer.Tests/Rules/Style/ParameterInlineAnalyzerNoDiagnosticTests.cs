@@ -382,4 +382,341 @@ public sealed partial class ParameterInlineAnalyzerTests
 
         await AnalyzerVerifier.VerifyAnalyzerAsync(code);
     }
+
+    [Fact]
+    public async Task NoDiagnostic_MethodWithSingleParameterOnSameLine_ExactlyAtMaxLineLength()
+    {
+        // The declaration line is exactly 80 characters
+        const string code = """
+                            public class Sample
+                            {
+                                public void MyLoooooooooooooooooooooooooooooooooooooonMethod(int parameter1)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MethodWithSingleParameterOnNewLine_OneOverMaxLineLengthWhenJoined()
+    {
+        // Joined onto one line the declaration would be 81 characters
+        const string code = """
+                            public class Sample
+                            {
+                                public void MyLooooooooooooooooooooooooooooooooooooooonMethod(
+                                    int parameter1)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MethodWithSingleParameterOnSameLine_TrailingWhitespaceIsNotCounted()
+    {
+        // The declaration is exactly 80 characters followed by trailing spaces.
+        // Built with concatenation so editors cannot strip the trailing whitespace.
+        const string code =
+            "public class Sample\n" +
+            "{\n" +
+            "    public void MyLoooooooooooooooooooooooooooooooooooooonMethod(int parameter1)   \n" +
+            "    {\n" +
+            "    }\n" +
+            "}\n";
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_SingleParameterWithPreprocessorDirectives()
+    {
+        // Directives must stay on their own lines, so the parameter cannot be placed inline
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                                public void Parse(
+                            #if NET8_0_OR_GREATER
+                                    ReadOnlySpan<char> value)
+                            #else
+                                    string value)
+                            #endif
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MethodWithSingleParameterOnNewLine_BlockCommentMakesJoinedLineTooLong()
+    {
+        // The block comment is kept when the parameter is moved inline, so it is part of the
+        // measured length: joined onto one line the declaration would be 91 characters
+        const string code = """
+                            public class Sample
+                            {
+                                public void ProcessTheValue(
+                                    /* the parameter used for the computation */ int parameter)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_LambdaWithSingleParameterOnNewLine()
+    {
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                                public void MyMethod()
+                                {
+                                    Func<int, int> square = (
+                                        int value) => value * value;
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MethodInvocationWithSingleArgumentOnNewLine()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public void MyMethod()
+                                {
+                                    Process(
+                                        42);
+                                }
+
+                                private static void Process(int value)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_OperatorsWithSingleShortParameterOnSameLine()
+    {
+        const string code = """
+                            public readonly struct Money
+                            {
+                                public static Money operator -(Money value) => value;
+
+                                public static Money operator +(
+                                    Money left,
+                                    Money right) => left;
+
+                                public static implicit operator decimal(Money value) => 0m;
+
+                                public static explicit operator Money(decimal amount) => default;
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_OperatorsWithSingleParameterOnNewLine_LongDeclaration()
+    {
+        const string code = """
+                            public readonly struct MonetaryAmountWithCurrency
+                            {
+                                public static MonetaryAmountWithCurrency operator -(
+                                    MonetaryAmountWithCurrency value) => value;
+
+                                public static implicit operator decimal(
+                                    MonetaryAmountWithCurrency monetaryAmountWithCurrency) => 0m;
+
+                                public static explicit operator MonetaryAmountWithCurrency(
+                                    decimal amountInDefaultCurrency) => default;
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_PrimaryConstructorsWithSingleParameterOnNewLine()
+    {
+        // Primary constructors are not supported by ATC201
+        const string code = """
+                            public class Customer(
+                                string name);
+
+                            public record Person(
+                                string Name);
+
+                            public struct Point(
+                                int x);
+
+                            public record struct Money(
+                                decimal Amount);
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_InvalidMaxLineLength_FallsBackToDefault()
+    {
+        // A non-numeric value falls back to 80, and the declaration line is exactly 80 characters
+        const string code = """
+                            public class Sample
+                            {
+                                public void MyLoooooooooooooooooooooooooooooooooooooonMethod(int parameter1)
+                                {
+                                }
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<ParameterInlineAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            """
+            root = true
+
+            [*]
+            dotnet_diagnostic.ATC201.max_line_length = abc
+            """));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    [SuppressMessage("", "S2699:Add at least one assertion to this test case", Justification = "OK - RunAsync is the assertion")]
+    public async Task NoDiagnostic_MaxLineLengthBelowRange_IsClampedTo40()
+    {
+        // The configured 10 is clamped to 40: the 34-character line is allowed,
+        // and joined onto one line the second declaration would be 46 characters
+        const string code = """
+                            public class Sample
+                            {
+                                public void Process(int value)
+                                {
+                                }
+
+                                public void ProcessTheValue(
+                                    int parameter)
+                                {
+                                }
+                            }
+                            """;
+
+        var test = new CSharpAnalyzerTest<ParameterInlineAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = code,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.TestState.AnalyzerConfigFiles.Add((
+            "/.editorconfig",
+            """
+            root = true
+
+            [*]
+            dotnet_diagnostic.ATC201.max_line_length = 10
+            """));
+
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_LineCommentBeforeParameterPreventsInline()
+    {
+        // The single-line comment cannot be placed inline, so the parameter is allowed on its own line
+        const string code = """
+                            public class Sample
+                            {
+                                public void Process(
+                                    // the identifier
+                                    int id)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_LineCommentAfterOpenParenPreventsInline()
+    {
+        // The single-line comment cannot be placed inline, so the parameter is allowed on its own line
+        const string code = """
+                            public class Sample
+                            {
+                                public void Process( // the identifier
+                                    int id)
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_LineCommentAfterParameterPreventsInline()
+    {
+        // The single-line comment cannot be placed inline, so the parameter is allowed on its own line
+        const string code = """
+                            public class Sample
+                            {
+                                public void M(
+                                    int a // the id
+                                )
+                                {
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_LongExpressionBodyIsNotMeasured()
+    {
+        // The declaration fits in 80 characters; only the expression body makes the line long (ATC210 handles that)
+        const string code = """
+                            public readonly struct ByteSize
+                            {
+                                public ByteSize(long bytes) => Bytes = bytes;
+
+                                public long Bytes { get; }
+
+                                public static implicit operator ByteSize(double value) => new(checked((long)value));
+
+                                public static ByteSize FromKilobytes(double kilobytes) => new(checked((long)(kilobytes * 1024)));
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
 }

@@ -443,4 +443,490 @@ public sealed class ParameterInlineCodeFixProviderTests
 
         return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
     }
+
+    // ===== COMMENTS AND TRIVIA =====
+    [Fact]
+    public Task FixMethod_MoveParameterInline_KeepsBlockCommentBeforeParameter()
+    {
+        const string source = """
+                              public class Sample
+                              {
+                                  public void Process(
+                                      /* the id */ int id)
+                                  {
+                                  }
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public class Sample
+                                   {
+                                       public void Process(/* the id */ int id)
+                                       {
+                                       }
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 24, 4, 29),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixMethod_MoveParameterInline_KeepsCommentAfterCloseParen()
+    {
+        const string source = """
+                              public class Sample
+                              {
+                                  public void Process(
+                                      int id) // the identifier
+                                  {
+                                  }
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public class Sample
+                                   {
+                                       public void Process(int id) // the identifier
+                                       {
+                                       }
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 24, 4, 16),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixMethod_MoveParameterInline_ParameterWithAttributeOnOwnLine()
+    {
+        // The line break between the attribute and the type collapses to a single space
+        const string source = """
+                              using System.Diagnostics.CodeAnalysis;
+
+                              public class Sample
+                              {
+                                  public void Process(
+                                      [NotNull]
+                                      object? value)
+                                  {
+                                      value = new object();
+                                  }
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   using System.Diagnostics.CodeAnalysis;
+
+                                   public class Sample
+                                   {
+                                       public void Process([NotNull] object? value)
+                                       {
+                                           value = new object();
+                                       }
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(5, 24, 7, 23),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixMethod_MoveParameterToNewLine_KeepsBlockCommentBeforeParameter()
+    {
+        // The comment stays in front of the parameter and still counts, so the fixed code is not reported again
+        const string source = """
+                              public class Sample
+                              {
+                                  public void MyLooooooooooooooooooooooooooooooooooooonMethod(/* x */ int parameter1)
+                                  {
+                                  }
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public class Sample
+                                   {
+                                       public void MyLooooooooooooooooooooooooooooooooooooonMethod(
+                                           /* x */ int parameter1)
+                                       {
+                                       }
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 64, 3, 88),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    // ===== INDENTATION =====
+    [Fact]
+    public Task FixMethod_MoveParameterToNewLine_TabIndentation()
+    {
+        // Built with escapes so the tabs are explicit
+        const string source =
+            "public class Sample\n" +
+            "{\n" +
+            "\tpublic void MyLooooooooooooooooooooooooooooooooooooooooooooooonMethod(int parameter1)\n" +
+            "\t{\n" +
+            "\t}\n" +
+            "}";
+
+        const string fixedSource =
+            "public class Sample\n" +
+            "{\n" +
+            "\tpublic void MyLooooooooooooooooooooooooooooooooooooooooooooooonMethod(\n" +
+            "\t\tint parameter1)\n" +
+            "\t{\n" +
+            "\t}\n" +
+            "}";
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 71, 3, 87),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixDelegate_MoveParameterToNewLine_WhitespaceOnlyLineAboveDeclaration()
+    {
+        // The blank line above the delegate contains spaces; the indentation must come from the delegate's own line.
+        // Built with concatenation so editors cannot strip the whitespace-only line.
+        const string source =
+            "namespace MyCompany.Events;\n" +
+            "    \n" +
+            "public delegate void MyVeryLongDelegateNameThatExceedsTheMaximumAllowedLength(int x);";
+
+        const string fixedSource =
+            "namespace MyCompany.Events;\n" +
+            "    \n" +
+            "public delegate void MyVeryLongDelegateNameThatExceedsTheMaximumAllowedLength(\n" +
+            "    int x);";
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 78, 3, 85),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixMethod_MoveParameterToNewLine_BlockCommentBeforeDeclarationOnSameLine()
+    {
+        // The parameter is indented one level deeper than the line, not relative to the comment
+        const string source = """
+                              public class Sample
+                              {
+                                  /* legacy */ public void MyLoooooooooooooooooooooooooooooooooooooonMethod(int value)
+                                  {
+                                  }
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public class Sample
+                                   {
+                                       /* legacy */ public void MyLoooooooooooooooooooooooooooooooooooooonMethod(
+                                           int value)
+                                       {
+                                       }
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 78, 3, 89),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    // ===== OTHER DECLARATIONS =====
+    [Fact]
+    public Task FixMethod_MoveParameterToNewLine_ConstraintStaysAfterCloseParen()
+    {
+        const string source = """
+                              public class Sample
+                              {
+                                  public void MyLooooooooooooooooooooonMethod<T>(T value) where T : class, new()
+                                  {
+                                  }
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public class Sample
+                                   {
+                                       public void MyLooooooooooooooooooooonMethod<T>(
+                                           T value) where T : class, new()
+                                       {
+                                       }
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 51, 3, 60),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixTopLevelLocalFunction_MoveParameterToNewLine()
+    {
+        const string source = """
+                              int MyLoooooooooooooooooooooooooooooooooooooooooooooooooooooooooonFunction(int parameter1) => parameter1;
+
+                              System.Console.WriteLine(MyLoooooooooooooooooooooooooooooooooooooooooooooooooooooooooonFunction(1));
+                              """;
+
+        const string fixedSource = """
+                                   int MyLoooooooooooooooooooooooooooooooooooooooooooooooooooooooooonFunction(
+                                       int parameter1) => parameter1;
+
+                                   System.Console.WriteLine(MyLoooooooooooooooooooooooooooooooooooooooooooooooooooooooooonFunction(1));
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(1, 75, 1, 91),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixAll_MixedDirections_MethodWithLocalFunction()
+    {
+        // Both directions share one equivalence key, and the local function is fixed inside the fixed method
+        const string source = """
+                              public class Sample
+                              {
+                                  public void Process(
+                                      int id)
+                                  {
+                                      int Double(
+                                          int value) => value * 2;
+                                  }
+
+                                  public void MyLooooooooooooooooooooooooooooooooooooooonMethod(int parameter1)
+                                  {
+                                  }
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public class Sample
+                                   {
+                                       public void Process(int id)
+                                       {
+                                           int Double(int value) => value * 2;
+                                       }
+
+                                       public void MyLooooooooooooooooooooooooooooooooooooooonMethod(
+                                           int parameter1)
+                                       {
+                                       }
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 24, 4, 16),
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(6, 19, 7, 23),
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(10, 66, 10, 82),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    // ===== OPERATORS =====
+    [Fact]
+    public Task FixOperator_MoveParameterInline()
+    {
+        const string source = """
+                              public readonly struct Money
+                              {
+                                  public static Money operator -(
+                                      Money value) => value;
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public readonly struct Money
+                                   {
+                                       public static Money operator -(Money value) => value;
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 35, 4, 21),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixConversionOperator_MoveParameterInline()
+    {
+        const string source = """
+                              public readonly struct Money
+                              {
+                                  public static implicit operator decimal(
+                                      Money value) => 0m;
+
+                                  public static explicit operator Money(
+                                      decimal amount) => default;
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public readonly struct Money
+                                   {
+                                       public static implicit operator decimal(Money value) => 0m;
+
+                                       public static explicit operator Money(decimal amount) => default;
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 44, 4, 21),
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(6, 42, 7, 24),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixOperator_MoveParameterToNewLine_LongDeclaration()
+    {
+        const string source = """
+                              public readonly struct MonetaryAmountWithCurrency
+                              {
+                                  public static MonetaryAmountWithCurrency operator -(MonetaryAmountWithCurrency value) => value;
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public readonly struct MonetaryAmountWithCurrency
+                                   {
+                                       public static MonetaryAmountWithCurrency operator -(
+                                           MonetaryAmountWithCurrency value) => value;
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 56, 3, 90),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
+
+    [Fact]
+    public Task FixConversionOperator_MoveParameterToNewLine_LongDeclaration()
+    {
+        const string source = """
+                              public readonly struct MonetaryAmountWithCurrency
+                              {
+                                  public static implicit operator decimal(MonetaryAmountWithCurrency monetaryAmountWithCurrency) => 0m;
+
+                                  public static explicit operator MonetaryAmountWithCurrency(decimal amountInDefaultCurrency) => default;
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   public readonly struct MonetaryAmountWithCurrency
+                                   {
+                                       public static implicit operator decimal(
+                                           MonetaryAmountWithCurrency monetaryAmountWithCurrency) => 0m;
+
+                                       public static explicit operator MonetaryAmountWithCurrency(
+                                           decimal amountInDefaultCurrency) => default;
+                                   }
+                                   """;
+
+        var expected = new[]
+        {
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(3, 44, 3, 99),
+            new DiagnosticResult(
+                "ATC201",
+                DiagnosticSeverity.Warning)
+                .WithSpan(5, 63, 5, 96),
+        };
+
+        return CodeFixVerifier.VerifyCodeFixAsync(source, expected, fixedSource);
+    }
 }
