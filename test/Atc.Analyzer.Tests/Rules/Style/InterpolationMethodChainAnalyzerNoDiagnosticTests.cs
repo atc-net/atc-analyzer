@@ -156,4 +156,131 @@ public sealed partial class InterpolationMethodChainAnalyzerTests
 
         await AnalyzerVerifier.VerifyAnalyzerAsync(code);
     }
+
+    [Fact]
+    public async Task NoDiagnostic_StaticPropertyFollowedBySingleMethodCall()
+    {
+        const string code = """
+                            using System;
+
+                            public class Sample
+                            {
+                                public string TestMethod()
+                                {
+                                    return $"Time: {DateTime.Now.ToString("HH:mm")}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_QualifiedStaticPropertyFollowedBySingleMethodCall()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod()
+                                {
+                                    return $"Line: {System.Environment.NewLine.Trim()}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_ThisQualifiedPropertyFollowedBySingleMethodCall()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string Name { get; set; } = string.Empty;
+
+                                public string TestMethod()
+                                {
+                                    return $"Hello {this.Name.Trim()}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_NestedPropertyAccessFollowedBySingleMethodCall()
+    {
+        const string code = """
+                            public class Address
+                            {
+                                public string City { get; set; } = string.Empty;
+                            }
+
+                            public class Person
+                            {
+                                public Address Address { get; set; } = new Address();
+                            }
+
+                            public class Sample
+                            {
+                                public string TestMethod(Person person)
+                                {
+                                    return $"City: {person.Address.City.ToUpper()}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_NullConditionalSingleMethodCall()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string? name)
+                                {
+                                    return $"Hello {name?.Trim()} ({name?.Length.ToString()})";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_SingleMethodCallWithAlignmentAndFormat()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(decimal price)
+                                {
+                                    return $"Price: {price.ToString("N2"),10} {price.GetHashCode(),5:X}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
+
+    [Fact]
+    public async Task NoDiagnostic_MethodChainAlreadyExtractedToVariable()
+    {
+        const string code = """
+                            public class Sample
+                            {
+                                public string TestMethod(string name)
+                                {
+                                    var formattedName = name.Trim().ToLower();
+                                    return $"Hello {formattedName}";
+                                }
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code);
+    }
 }

@@ -38,25 +38,69 @@ public sealed class MethodChainSeparationAnalyzer : DiagnosticAnalyzer
         }
 
         var invocationExpression = (InvocationExpressionSyntax)context.Node;
+        var options = context.Options.AnalyzerConfigOptionsProvider.GetOptions(invocationExpression.SyntaxTree);
 
-        if (!ShouldAnalyzeMethodChain(invocationExpression, out var invocationNodes, context))
-        {
-            return;
-        }
-
-        var invocationLines = invocationNodes.GetInvocationLines();
-
-        if (AreAllMethodsOnSameLine(invocationLines))
-        {
-            ReportDiagnostic(context, invocationExpression);
-            return;
-        }
-
-        if (HasInconsistentMultiLineFormatting(invocationNodes, invocationLines))
+        if (IsSeparationRequired(invocationExpression, context.SemanticModel, options, context.CancellationToken))
         {
             ReportDiagnostic(context, invocationExpression);
         }
     }
+
+    // Determines whether the method chain ending in the invocation must be placed on separate lines.
+    // Also used by code fixes that create method chains, so the code they produce is not reported.
+    internal static bool IsSeparationRequired(
+        InvocationExpressionSyntax invocationExpression,
+        SemanticModel semanticModel,
+        AnalyzerConfigOptions options,
+        CancellationToken cancellationToken)
+    {
+        if (!ShouldAnalyzeMethodChain(invocationExpression, semanticModel, options, cancellationToken, out var invocationNodes))
+        {
+            return false;
+        }
+
+        var invocationLines = invocationNodes.GetInvocationLines();
+
+        return HasMethodsSharingLine(invocationNodes, invocationLines) ||
+               HasInconsistentMultiLineFormatting(invocationNodes, invocationLines, semanticModel, cancellationToken);
+    }
+
+    // Gets the method calls that count as part of the method chain, ordered from the last call to the first.
+    // A call that starts the chain (see IsChainStartInvocation) only counts when it has no arguments,
+    // e.g. "GetDataAsync()" or "this.GetData()". With arguments, e.g. "MethodA(value)" or "Task.Run(work)",
+    // it is the expression the chain starts from.
+    internal static List<InvocationExpressionSyntax> GetChainInvocations(
+        InvocationExpressionSyntax invocationExpression,
+        SemanticModel semanticModel,
+        CancellationToken cancellationToken)
+    {
+        var invocationNodes = invocationExpression.GetInvocationNodes();
+
+        // Only the first call of the chain (the last node) can be a call that starts the chain
+        var firstInvocation = invocationNodes[invocationNodes.Count - 1];
+        if (firstInvocation.ArgumentList.Arguments.Count > 0 &&
+            IsChainStartInvocation(firstInvocation, semanticModel, cancellationToken))
+        {
+            invocationNodes.RemoveAt(invocationNodes.Count - 1);
+        }
+
+        return invocationNodes;
+    }
+
+    // Determines whether the invocation is a call that starts a method chain: a call without a receiver
+    // (e.g. "GetData()"), a call on "this" or "base" (e.g. "this.GetData()"), or a static method called on a type
+    // (e.g. "Task.Run(work)", "string.Join(",", items)"). The receiver and the call are kept together on one line.
+    internal static bool IsChainStartInvocation(
+        InvocationExpressionSyntax invocation,
+        SemanticModel semanticModel,
+        CancellationToken cancellationToken)
+        => invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax or BaseExpressionSyntax } => true,
+            MemberAccessExpressionSyntax memberAccess
+                => semanticModel.GetSymbolInfo(memberAccess.Expression, cancellationToken).Symbol is INamedTypeSymbol,
+            _ => true,
+        };
 
     private static void ReportDiagnostic(
         SyntaxNodeAnalysisContext context,
@@ -77,8 +121,10 @@ public sealed class MethodChainSeparationAnalyzer : DiagnosticAnalyzer
     [SuppressMessage("Design", "MA0051:Method is too long", Justification = "OK.")]
     private static bool ShouldAnalyzeMethodChain(
         InvocationExpressionSyntax invocationExpression,
-        out List<InvocationExpressionSyntax> invocationNodes,
-        SyntaxNodeAnalysisContext context)
+        SemanticModel semanticModel,
+        AnalyzerConfigOptions options,
+        CancellationToken cancellationToken,
+        out List<InvocationExpressionSyntax> invocationNodes)
     {
         invocationNodes = [];
 
@@ -97,20 +143,12 @@ public sealed class MethodChainSeparationAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        // Get all invocations in the chain and their line positions
-        var allInvocationNodes = invocationExpression.GetInvocationNodes();
-
-        // Filter to only count "chained" method calls
-        // A method call is part of the chain if:
-        // 1. It's accessed via member access (e.g., .ToString(), .Trim()), OR
-        // 2. It's a parameterless method call (e.g., GetDataAsync())
-        // A method call with arguments (e.g., MethodA(value)) is considered the base expression, not part of the chain
-        invocationNodes = allInvocationNodes
-            .Where(inv => inv.Expression is MemberAccessExpressionSyntax || inv.ArgumentList.Arguments.Count == 0)
-            .ToList();
+        // Only count "chained" method calls: calls on the result of the expression before them (e.g. .ToString(), .Trim()),
+        // and a parameterless call that starts the chain (e.g. GetDataAsync(), this.GetData()).
+        // A call with arguments that starts the chain (e.g. MethodA(value), Task.Run(work)) is the base expression.
+        invocationNodes = GetChainInvocations(invocationExpression, semanticModel, cancellationToken);
 
         // Get the configurable minimum chain length from .editorconfig
-        var options = context.Options.AnalyzerConfigOptionsProvider.GetOptions(invocationExpression.SyntaxTree);
         var minChainLength = options.GetMinChainLength(RuleIdentifierConstants.Style.MethodChainSeparation);
 
         // We only care about chains with minChainLength or more method calls
@@ -131,26 +169,14 @@ public sealed class MethodChainSeparationAnalyzer : DiagnosticAnalyzer
         // this is acceptable on a single line
         if (invocationNodes.Count == 2)
         {
-            var baseExpression = invocationExpression.GetBaseExpression();
-
-            // If base expression is an invocation, it's definitely starting with a method call
-            if (baseExpression is InvocationExpressionSyntax)
+            // If the chain starts with a method call that is one of the two counted calls
+            // (e.g. "GetDataAsync().ConfigureAwait(false)", "this.GetData().ToString()"), it's a method followed by
+            // a single chained method. A call with arguments that starts the chain (e.g. "MethodA(value)",
+            // "Task.Run(work)") is the base expression and is not counted, so "MethodA(value).Trim().ToLower()"
+            // still has 2 chained calls and must be analyzed.
+            if (IsChainStartInvocation(invocationNodes[1], semanticModel, cancellationToken))
             {
                 return false;
-            }
-
-            // If base expression is an identifier, check if it's a type (static method call) vs variable/property
-            if (baseExpression is IdentifierNameSyntax identifier)
-            {
-                var symbolInfo = context.SemanticModel.GetSymbolInfo(identifier, context.CancellationToken);
-                var symbol = symbolInfo.Symbol;
-
-                // If it's a type (class/struct/interface), it's a static method call - allow it
-                // If it's a local variable, parameter, field, or property - it's starting from an instance - disallow it
-                if (symbol is INamedTypeSymbol)
-                {
-                    return false;
-                }
             }
 
             // Special case for if-statement conditions: Allow 2-method chains in if-statement conditions
@@ -194,28 +220,49 @@ public sealed class MethodChainSeparationAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool AreAllMethodsOnSameLine(List<int> invocationLines)
+    private static bool HasMethodsSharingLine(
+        List<InvocationExpressionSyntax> invocationNodes,
+        List<int> invocationLines)
     {
-        var firstLine = invocationLines[0];
-        return invocationLines.All(line => line == firstLine);
+        // The invocations are ordered from the last method in the chain to the first one.
+        // Each method must be on its own line, so two neighboring methods may not share a line.
+        // Exception: FluentAssertions ".Should().Be(...)" may stay together on one line.
+        for (var i = 0; i < invocationLines.Count - 1; i++)
+        {
+            if (invocationLines[i] == invocationLines[i + 1] &&
+                !IsFluentAssertionsShouldCall(invocationNodes[i + 1]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
+
+    private static bool IsFluentAssertionsShouldCall(InvocationExpressionSyntax invocation)
+        => invocation.Expression is MemberAccessExpressionSyntax memberAccess &&
+           memberAccess.Name.Identifier.Text == "Should";
 
     private static bool HasInconsistentMultiLineFormatting(
         List<InvocationExpressionSyntax> invocationNodes,
-        List<int> invocationLines)
+        List<int> invocationLines,
+        SemanticModel semanticModel,
+        CancellationToken cancellationToken)
     {
         // If methods span multiple lines, check if the base expression and first method
         // are on the same line. They should be on separate lines for proper formatting.
         // Get the innermost invocation (last in the list)
         var innermostInvocation = invocationNodes[invocationNodes.Count - 1];
-        var baseExpression = innermostInvocation.GetBaseExpression();
 
-        if (baseExpression is null)
+        // A call that starts the chain stays together with its receiver,
+        // e.g. "this.GetData()" or "Task.Run(work)" followed by the other calls on separate lines
+        if (IsChainStartInvocation(innermostInvocation, semanticModel, cancellationToken) ||
+            innermostInvocation.Expression is not MemberAccessExpressionSyntax memberAccess)
         {
             return false;
         }
 
-        var baseExpressionLine = baseExpression.GetLocation().GetLineSpan().StartLinePosition.Line;
+        var baseExpressionLine = memberAccess.Expression.GetLocation().GetLineSpan().StartLinePosition.Line;
         var firstMethodLine = invocationLines[invocationLines.Count - 1]; // Last element is the first method in the chain
 
         // If base expression and first method are on the same line, but there are
