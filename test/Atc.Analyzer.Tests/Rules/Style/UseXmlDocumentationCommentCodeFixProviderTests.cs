@@ -186,6 +186,32 @@ public sealed class UseXmlDocumentationCommentCodeFixProviderTests
     }
 
     [Fact]
+    public async Task Fix_PlainCommentHoldingPartialTypeContent()
+    {
+        const string source = """
+                              namespace Shop;
+                              [|// <content>
+                              // Sample - Orders operations.
+                              // </content>|]
+                              public partial class Sample
+                              {
+                              }
+                              """;
+
+        const string fixedSource = """
+                                   namespace Shop;
+                                   /// <content>
+                                   /// Sample - Orders operations.
+                                   /// </content>
+                                   public partial class Sample
+                                   {
+                                   }
+                                   """;
+
+        await CodeFixVerifier.VerifyCodeFixAsync(source, fixedSource);
+    }
+
+    [Fact]
     public async Task Fix_KeepsWellFormedXml()
     {
         const string source = """
