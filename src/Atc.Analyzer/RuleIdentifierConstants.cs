@@ -54,6 +54,16 @@ internal static class RuleIdentifierConstants
         /// Require a blank line between a code block and an adjacent statement.
         /// </summary>
         internal const string BlankLineAroundCodeBlock = "ATC231";
+
+        /// <summary>
+        /// Use an XML documentation comment instead of a plain comment above a member.
+        /// </summary>
+        internal const string UseXmlDocumentationComment = "ATC240";
+
+        /// <summary>
+        /// A documentation comment should use XML tags.
+        /// </summary>
+        internal const string DocumentationCommentWithoutTags = "ATC241";
     }
 
     /// <summary>

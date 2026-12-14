@@ -61,3 +61,6 @@ dotnet_diagnostic.CS0649.severity = none            # Field is never assigned to
 dotnet_diagnostic.S2325.severity = none             # Make a static method.
 dotnet_diagnostic.S3459.severity = none             #
 dotnet_diagnostic.S6608.severity = none             #
+
+dotnet_diagnostic.ATC240.severity = none            # Only enabled in Atc.Analyzer.Sample.Atc240and241
+dotnet_diagnostic.ATC241.severity = none            # Only enabled in Atc.Analyzer.Sample.Atc240and241
