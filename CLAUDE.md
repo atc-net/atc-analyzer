@@ -406,6 +406,8 @@ For verifiers in `test/Atc.Analyzer.Tests/Verifiers/`, add `CompilerDiagnostics.
 - **Nullable Reference Types**: Enabled
 - **Implicit Usings**: Enabled
 - **Roslyn Version**: Microsoft.CodeAnalysis.CSharp 4.14.0
+  - Do not update `Microsoft.CodeAnalysis.CSharp` or `Microsoft.CodeAnalysis.CSharp.Workspaces` in `src/Atc.Analyzer` to the latest version: the analyzer only loads in a compiler at least as new as the Roslyn it is built against (otherwise CS8032, and the rules do not run). 4.14.0 is the compiler in SDK 9.0.300 and Visual Studio 2022 17.14, the minimums in the README. For reference, SDK 10.0.100 ships Roslyn 5.0, 10.0.200 5.3, 10.0.300 5.6 and 10.0.400 5.9
+  - Other packages can be updated to the latest, with two limits. `Microsoft.CodeAnalysis.CSharp.Workspaces` in `test/Atc.Analyzer.Tests` stays on the analyzer's version, so the unit tests run the rules on the oldest compiler a consumer can have (the rule tester uses the latest Roslyn on purpose). And an analyzer package that runs in our own build (Meziantou, Sonar, StyleCop, `Microsoft.CodeAnalysis.Analyzers`, ...) must not need a newer Roslyn than the SDK that CI builds with (`10.0.x`): check the Roslyn version its DLLs reference, or its `analyzers/dotnet/roslynX.Y` folders
 - **Test Framework**: Microsoft.CodeAnalysis.Testing v1.1.2
 
 ### .NET 10 Migration Notes

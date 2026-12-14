@@ -12,11 +12,13 @@ dotnet add package Atc.Analyzer
 
 | Requirement | Minimum Version |
 | --- | --- |
-| .NET SDK | 6.0+ |
-| Visual Studio | 2022 (17.0+) |
+| .NET SDK | 9.0.300+ |
+| Visual Studio | 2022 (17.14+) |
 | Roslyn | 4.14.0+ |
 
-The analyzer is built against Roslyn 4.14.0 for broad compatibility with .NET 6, 7, 8, 9, and 10 projects.
+The analyzer is built against Roslyn 4.14.0, the compiler in .NET SDK 9.0.300 and Visual Studio 2022 17.14. A project can
+target any .NET version, such as .NET 6, 8 or 10, as long as it is built with that SDK or a newer one. With an older
+compiler, the build shows warning CS8032 and the rules do not run.
 
 ## Usage
 
