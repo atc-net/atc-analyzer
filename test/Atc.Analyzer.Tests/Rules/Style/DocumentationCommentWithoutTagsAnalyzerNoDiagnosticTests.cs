@@ -80,6 +80,23 @@ public sealed partial class DocumentationCommentWithoutTagsAnalyzerTests
     [Theory]
     [InlineData(DocumentationMode.Diagnose)]
     [InlineData(DocumentationMode.None)]
+    public async Task NoDiagnostic_PartialTypeContent(DocumentationMode mode)
+    {
+        const string code = """
+                            /// <content>
+                            /// Sample - Orders operations.
+                            /// </content>
+                            public partial class Sample
+                            {
+                            }
+                            """;
+
+        await AnalyzerVerifier.VerifyAnalyzerAsync(code, mode);
+    }
+
+    [Theory]
+    [InlineData(DocumentationMode.Diagnose)]
+    [InlineData(DocumentationMode.None)]
     public async Task NoDiagnostic_ParamOnly(DocumentationMode mode)
     {
         const string code = """

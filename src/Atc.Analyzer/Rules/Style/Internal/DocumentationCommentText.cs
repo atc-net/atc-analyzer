@@ -8,11 +8,13 @@ internal static class DocumentationCommentText
     /// <summary>
     /// The top-level XML documentation tags that make a comment count as documentation,
     /// including the tags that documentation tools such as Sandcastle and DocFX read.
+    /// <c>content</c> is the summary of a part of a partial type, as StyleCop reads it (SA1605).
     /// Inline tags such as <c>see</c>, <c>c</c> or <c>paramref</c> are not included.
     /// </summary>
     internal static readonly ImmutableHashSet<string> BlockLevelTags = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         "summary",
+        "content",
         "remarks",
         "returns",
         "value",
@@ -38,6 +40,7 @@ internal static class DocumentationCommentText
     private static readonly ImmutableHashSet<string> SummaryTags = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         "summary",
+        "content",
         "inheritdoc",
         "include");
 
