@@ -35,6 +35,8 @@ Once installed, the analyzer will automatically run during compilation and highl
 | [ATC221](docs/rules/ATC221.md) | Style | Use global usings for common namespaces (lenient policy) | ⚠️ Warning | ✔️ Yes | ✅ Yes |
 | [ATC230](docs/rules/ATC230.md) | Style | Require exactly one blank line between code blocks | ⚠️ Warning | ✔️ Yes | ✅ Yes |
 | [ATC231](docs/rules/ATC231.md) | Style | Require a blank line before and after a code block | ⚠️ Warning | ✔️ Yes | ✅ Yes |
+| [ATC240](docs/rules/ATC240.md) | Style | Use an XML documentation comment instead of a plain comment | ⚠️ Warning | ✔️ Yes | ✅ Yes |
+| [ATC241](docs/rules/ATC241.md) | Style | Documentation comment should use XML tags | ⚠️ Warning | ✔️ Yes | ✅ Yes |
 | [ATC301](docs/rules/ATC301.md) | Usage | Remove redundant RegexOptions.Compiled flag from [GeneratedRegex] attribute | ⚠️ Warning | ✔️ Yes | ✅ Yes |
 
 ### Severity Levels

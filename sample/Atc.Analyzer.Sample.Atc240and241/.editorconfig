@@ -1,0 +1,4 @@
+[*.cs]
+
+dotnet_diagnostic.ATC240.severity = warning
+dotnet_diagnostic.ATC241.severity = warning

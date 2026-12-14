@@ -46,4 +46,33 @@ internal static class CSharpAnalyzerVerifier<TAnalyzer>
         test.ExpectedDiagnostics.AddRange(expected);
         await test.RunAsync();
     }
+
+    /// <summary>
+    /// Verifies that the analyzer produces the expected diagnostics when documentation comments
+    /// are parsed with the given <see cref="DocumentationMode"/>.
+    /// Use [| and |] markers in the source to indicate expected diagnostic locations.
+    /// </summary>
+    /// <param name="source">The source code to analyze.</param>
+    /// <param name="documentationMode">How documentation comments are parsed.</param>
+    /// <param name="expected">The expected diagnostic results.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    public static async Task VerifyAnalyzerAsync(
+        string source,
+        DocumentationMode documentationMode,
+        params DiagnosticResult[] expected)
+    {
+        var test = new CSharpAnalyzerTest<TAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net90,
+            TestCode = source,
+            CompilerDiagnostics = CompilerDiagnostics.None,
+        };
+
+        test.SolutionTransforms.Add((solution, projectId) => solution.WithProjectParseOptions(
+            projectId,
+            ((CSharpParseOptions)solution.GetProject(projectId).ParseOptions).WithDocumentationMode(documentationMode)));
+
+        test.ExpectedDiagnostics.AddRange(expected);
+        await test.RunAsync();
+    }
 }
