@@ -29,6 +29,10 @@
     <Project Path="src/Atc.Analyzer/Atc.Analyzer.csproj" />
   </Folder>
   <Folder Name="/test/">
+    <Project Path="test/Atc.Analyzer.RuleTester.Tests/Atc.Analyzer.RuleTester.Tests.csproj" />
     <Project Path="test/Atc.Analyzer.Tests/Atc.Analyzer.Tests.csproj" Id="68511a21-6ed0-46f0-8683-5e22bdfc3122" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Atc.Analyzer.RuleTester/Atc.Analyzer.RuleTester.csproj" />
   </Folder>
 </Solution>

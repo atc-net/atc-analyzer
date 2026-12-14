@@ -554,10 +554,45 @@ private static void AnalyzeMethod(SyntaxNodeAnalysisContext context)
 
 3. Versioning and releases are handled by release-please: the version lives in `Directory.Build.props` (between the `x-release-please` markers) and `.release-please-manifest.json`. Use Conventional Commits (`feat:`, `fix:`, ...) so the changelog and version bump are generated correctly.
 
+## Testing rules on a real repository
+
+Unit tests prove a rule on the code we wrote for it. The rule tester shows what a rule does on real code: every place it reports, grouped by shape, and whether its code fix works there.
+
+```bash
+dotnet run --project tools/Atc.Analyzer.RuleTester -c Release -- <folder> [--rule <ids>] [--show-fixes] [--examples <n>] [--max-shapes <n>] [--max-fix-checks <n>]
+
+# Example: the two XML documentation rules, with their fixes, on another atc-net repository
+dotnet run --project tools/Atc.Analyzer.RuleTester -c Release -- D:\Code\atc-net\atc --rule ATC240,ATC241 --show-fixes
+```
+
+When to use it:
+- After creating or changing a rule or its code fix: run it with `--show-fixes` on one or more real repositories, such as other atc-net repositories
+- Before a release: run every rule with `--show-fixes` on a few repositories
+
+How to read the report:
+- **Problems** comes first and is the part to act on: rules that threw (with a count, the first place in the code and the line in the analyzer) or reported the same diagnostic twice, and fixes that broke the code (syntax or documentation comment errors), did not remove the diagnostic, threw, or failed in Fix All
+- Then each rule's hits, grouped by **shape** (the reported code with names and numbers replaced by `w`). The big shapes are the expected cases; look at the rare shapes, which is where the surprises are
+- `(?)` marks a hit where a name or type in the reported code cannot be resolved. The tool does not restore NuGet packages, so such a hit may not appear in a real build
+- `Fix: OK` with `note: triggers ATCxxx` means the fixed code makes another rule report
+- `Fix: OK` means the fixed code builds and the hit is gone, not that the result is right: read the previews of the rare shapes (an ATC241 fix that wrapped StyleCop's `<content>` in `<summary>` was `OK`)
+
+What it does and does not do:
+- It reads `ImplicitUsings`, `<Using>` items and project references from `.csproj` and `Directory.Build.props`, without MSBuild: no package restore, conditions, multi-targeting or source generators
+- Code under `#if` is analyzed as in a Debug build for the running .NET version (`DEBUG`, `TRACE`, `NET10_0`, `NET8_0_OR_GREATER`, ...)
+- It runs the rules even where the target's `.editorconfig` turns them off or changes their severity, so a new rule can be tried on a repository that does not use it yet. Other `.editorconfig` options, such as `max_line_length`, are used
+- `#pragma warning disable` and `[SuppressMessage]` in the target's code are respected
+- It never changes the target folder: fixes are applied in memory only
+- It runs the analyzer on a newer Roslyn than the one it is built against, as the compiler of a current SDK does: Roslyn 4.14 reported every rule three times inside C# 14 `extension` blocks
+- The same folder gives the same report on every run (projects are analyzed one at a time), so reports from before and after a rule change can be compared
+- Redirected (`> report.txt`), the report is plain UTF-8 text, and lines with code are never wrapped, so carets and `-`/`+` preview lines stay intact for people and tools
+
+The README section "Testing rules on a real repository" is the developer guide, with the options and the workflow for a new or changed rule.
+
 ## Solution Structure
 
 - `src/Atc.Analyzer/` - Main analyzer project (Roslyn analyzer)
 - `test/Atc.Analyzer.Tests/` - Unit tests for analyzers
+- `tools/` - The rule tester console app, see "Testing rules on a real repository" (tests in `test/Atc.Analyzer.RuleTester.Tests/`)
 - `sample/` - Sample projects to test analyzer behavior
 - `Atc.Analyzer.slnx` - Solution file (new XML-based format)
 
