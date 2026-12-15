@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/atc-net/atc-analyzer/compare/v0.2.0...v0.3.0) (2026-12-15)
+
+
+### New features
+
+* **style:** add ATC240 and ATC241 XML documentation comment rules ([f4ae137](https://github.com/atc-net/atc-analyzer/commit/f4ae13789815938b9c8123cfead2c5d57cd56ebc))
+* **tools:** add rule tester for trying rules on real repositories ([dd5c2da](https://github.com/atc-net/atc-analyzer/commit/dd5c2da4deb0cafcbcf9819c1a5d17f63ab50c5c))
+
+
+### Bug fixes
+
+* **style:** accept &lt;content&gt; as documentation in ATC240 and ATC241 ([c6ccce7](https://github.com/atc-net/atc-analyzer/commit/c6ccce7b93536af243029bea97114ed3fe346899))
+
+
+### Documentation
+
+* correct the minimum .NET SDK and Visual Studio versions ([4d5f48f](https://github.com/atc-net/atc-analyzer/commit/4d5f48ffe1a56dd5aecc0a4c2b91f8c8d0cf81a4))
+
 ## [0.2.0](https://github.com/atc-net/atc-analyzer/compare/v0.1.24...v0.2.0) (2026-12-04)
 
 
